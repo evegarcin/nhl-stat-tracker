@@ -413,6 +413,21 @@
     const injAvail = projection && isNum(projection.availability_factor) ? Number(projection.availability_factor) : 1;
     const projRos = projection ? (isNum(projection.injury_adjusted_ros_points) ? projection.injury_adjusted_ros_points : projection.projected_ros_points) : null;
     const projFinal = projection ? (isNum(projection.injury_adjusted_final_points) ? projection.injury_adjusted_final_points : projection.projected_final_points) : null;
+    const impact = data.impact || null;
+    const impactContextHtml = impact ? `
+      <div class="detail-section">
+        <h4>Load-bearing context · 2026-27</h4>
+        <div class="detail-grid">
+          <div class="detail-kv"><div class="k">Label</div><div class="v">${esc(impact.load_bearing_label || "—")}</div></div>
+          <div class="detail-kv"><div class="k">Driver</div><div class="v">${esc(impact.impact_driver || "—")}</div></div>
+          <div class="detail-kv"><div class="k">xG swing / game</div><div class="v">${fmtSigned(impact.xg_swing_per_game, 2)}</div></div>
+          <div class="detail-kv"><div class="k">Win swing (with–without)</div><div class="v">${Number(impact.missed_games) > 0 ? `${fmtSigned(impact.win_swing, 3)} (${fmtPct(impact.win_with, 0)} vs ${fmtPct(impact.win_without, 0)})` : "—"}</div></div>
+          <div class="detail-kv"><div class="k">Goal swing / game</div><div class="v">${fmtSigned(impact.goal_swing_per_game, 2)}</div></div>
+          <div class="detail-kv"><div class="k">Est. points swing</div><div class="v">${fmtSigned(impact.est_points_swing, 1)}</div></div>
+          <div class="detail-kv"><div class="k">Playoff odds delta</div><div class="v">${fmtDeltaPct(impact.playoff_odds_delta, 1)}</div></div>
+          <div class="detail-kv"><div class="k">Points share</div><div class="v">${fmtPct(impact.points_share, 1)}</div></div>
+        </div>
+      </div>` : "";
     const projectionHtml = projection ? `
       <div class="detail-section">
         <h4>Current-season projection · ${esc(projection.season_label)}${injAvail < 1 ? " · injury-adjusted" : ""}</h4>
@@ -472,8 +487,13 @@
       bio.player_name,
       `
       <div class="detail-hero">
-        <h3>${esc(bio.player_name)}</h3>
-        <div class="dh-sub">${esc(data.bio.position || "")} · ${esc(bio.team || "")} · ${esc(draftText)}</div>
+        <div class="detail-hero-player">
+          <img class="player-headshot" src="/api/players/${bio.player_id}/headshot" alt="${esc(bio.player_name)} headshot" loading="lazy" onerror="this.style.display='none'">
+          <div>
+            <h3>${esc(bio.player_name)}</h3>
+            <div class="dh-sub">${esc(data.bio.position || "")} · ${esc(bio.team || "")} · ${esc(draftText)}</div>
+          </div>
+        </div>
         <div class="dh-grid">
           <div class="dh-stat"><span>Birth</span><strong>${esc(bio.birth_date || "—")}</strong></div>
           <div class="dh-stat"><span>Nationality</span><strong>${esc(bio.nationality || "—")}</strong></div>
@@ -497,6 +517,7 @@
 
       ${injuryNote}
       ${projectionHtml}
+      ${impactContextHtml}
 
       <div class="detail-section">
         <h4>Scoring arc</h4>
@@ -745,15 +766,16 @@
         <div class="detail-card">
           <div class="table-wrap">
             <table class="data compact">
-              <thead><tr><th>Player</th><th class="right">TOI/GP</th><th class="right">xG swing</th><th class="right">Est. pts swing</th><th class="right">Odds delta</th><th>Status</th><th>Label</th></tr></thead>
+              <thead><tr><th>Player</th><th class="right">TOI/GP</th><th class="right">xG swing</th><th class="right">Win swing</th><th class="right">Est. pts swing</th><th class="right">Odds delta</th><th>Driver</th><th>Label</th></tr></thead>
               <tbody>${impactPlayers.map((pl) => `
                 <tr class="clickable" data-player-id="${pl.player_id}">
                   <td><button class="player-link" data-player-id="${pl.player_id}">${esc(pl.player_name)}</button></td>
                   <td class="right">${fmt(pl.toi5v5_per_game, 1)}</td>
                   <td class="right">${fmtSigned(pl.xg_swing_per_game, 2)}</td>
+                  <td class="right">${Number(pl.missed_games) > 0 ? fmtSigned(pl.win_swing, 3) : "—"}</td>
                   <td class="right ${signClass(pl.est_points_swing)}">${fmtSigned(pl.est_points_swing, 1)}</td>
                   <td class="right ${signClass(pl.playoff_odds_delta)}">${fmtDeltaPct(pl.playoff_odds_delta, 1)}</td>
-                  <td>${injuryBadge(pl.injury_group, pl.injury_status) || `<span class="faint">—</span>`}</td>
+                  <td class="small muted">${esc(pl.impact_driver || "—")}</td>
                   <td>${esc(pl.load_bearing_label || "—")}</td>
                 </tr>`).join("")}</tbody>
             </table>
@@ -2666,6 +2688,11 @@
   // ---------- Team analysis / playoff race ----------
   function initTeamAnalysisShell() {
     const tab = state.teamAnalysis.tab || "overview";
+    const validation = (state.meta.team_analysis && state.meta.team_analysis.load_bearing_validation) || {};
+    const oot = validation.out_of_time_corr || {};
+    const splitCorr = isNum(validation.split_half_win_swing_corr) ? Number(validation.split_half_win_swing_corr).toFixed(3) : "—";
+    const xgCorr = isNum(oot.xg_swing) ? Number(oot.xg_swing).toFixed(3) : "—";
+    const winCorr = isNum(oot.win_swing) ? Number(oot.win_swing).toFixed(3) : "—";
     $("#teamanalysis-root").innerHTML = `
       <div class="view-tabs" id="teamanalysis-tabs">
         <button type="button" data-ta-tab="overview" class="${tab === "overview" ? "active" : ""}">Overview</button>
@@ -2703,7 +2730,7 @@
       <div class="tab-panel" id="ta-panel-load" ${tab === "load" ? "" : "hidden"}>
         <div class="context-note" style="margin-bottom:14px">
           <span class="note-icon">i</span>
-          <span><strong>Load-bearing</strong> compares team performance with a player on the ice vs. off it (5-on-5 xG), then simulates the team's playoff odds with and without them. A high positive swing means the team misses them; near zero means they are mostly replaceable in this model.</span>
+          <span><strong>Load-bearing</strong> blends on-ice vs. off-ice 5-on-5 xG, actual 5-on-5 goal differential, and the team's win% with vs. without the player, then simulates playoff odds with and without them. <strong>Historical check (2021–2025):</strong> split-half win-swing reliability was ${splitCorr}; out-of-time correlation with next-season team underperformance when out was ${xgCorr} for xG swing vs ${winCorr} for win swing. Win/loss impact is therefore included at reduced weight with heavy shrinkage — it can lift subtle role players, but xG remains the primary signal. Hits/blocks/penalties are tracked as physical context, not scored.</span>
         </div>
         <div class="toolbar">
           <div class="field">
@@ -2825,7 +2852,7 @@
         <span class="rank-num">${idx + 1}</span>
         <div class="mini-main">
           <button class="mini-name" data-player-id="${pl.player_id}">${esc(pl.player_name)}</button>${injuryBadge(pl.injury_group, pl.injury_status)}
-          <div class="mini-sub">${esc(pl.team)} · ${esc(pl.position || "")} · ${esc(pl.load_bearing_label || "")}</div>
+          <div class="mini-sub">${esc(pl.team)} · ${esc(pl.position || "")} · ${esc(pl.load_bearing_label || "")} · ${esc(pl.impact_driver || "")}</div>
         </div>
         <div class="mini-stat"><strong class="${signClass(pl.est_points_swing)}">${fmtSigned(pl.est_points_swing, 1)} pts</strong><span>${isNum(pl.playoff_odds_delta) ? `${fmtDeltaPct(pl.playoff_odds_delta, 1)} odds` : "team swing"}</span></div>
       </div>`).join("");
@@ -2971,10 +2998,11 @@
         <td class="right">${fmtInt(r.games_played)}</td>
         <td class="right">${fmt(r.toi5v5_per_game, 1)}</td>
         <td class="right">${fmtSigned(r.xg_swing_per_game, 2)}</td>
+        <td class="right">${Number(r.missed_games) > 0 ? `${fmtSigned(r.win_swing, 3)}<div class="small muted">${fmtPct(r.win_with, 0)} vs ${fmtPct(r.win_without, 0)}</div>` : `<span class="faint">—</span>`}</td>
         <td class="right strong ${signClass(r.est_points_swing)}">${fmtSigned(r.est_points_swing, 1)}</td>
-        <td class="right">${fmtPct(r.points_share, 1)}</td>
         <td class="right ${signClass(r.playoff_odds_delta)}">${fmtDeltaPct(r.playoff_odds_delta, 1)}</td>
         <td>${injuryBadge(r.injury_group, r.injury_status) || `<span class="faint">Healthy</span>`}</td>
+        <td class="small muted">${esc(r.impact_driver || "—")}</td>
         <td>${badge(r.load_bearing_label || "—", labelTone(r.load_bearing_label))}</td>
       </tr>`).join("");
     const headers = `
@@ -2985,10 +3013,10 @@
       ${sortableTh("GP", "games_played", q.sort, q.order, "right")}
       ${sortableTh("TOI/GP", "toi5v5_per_game", q.sort, q.order, "right")}
       ${sortableTh("xG swing", "xg_swing_per_game", q.sort, q.order, "right")}
+      ${sortableTh("Win swing", "win_swing", q.sort, q.order, "right")}
       ${sortableTh("Est. pts swing", "est_points_swing", q.sort, q.order, "right")}
-      ${sortableTh("Points share", "points_share", q.sort, q.order, "right")}
       ${sortableTh("Odds delta", "playoff_odds_delta", q.sort, q.order, "right")}
-      <th>Status</th><th>Label</th>`;
+      <th>Status</th><th>Driver</th><th>Label</th>`;
     const container = $("#ta-load-table");
     container.innerHTML = data.rows.length ? `
       <div class="table-wrap">
@@ -3553,6 +3581,13 @@
         url: source.ncaa_url || "https://www.collegehockeynews.com/stats/overall.php",
         manifest: manifests.ncaa,
         notes: `${fmtInt(counts.ncaa_skater_seasons)} skater-seasons cached. NCAA.com exposes only recent/top-50 pages and stats.ncaa.org blocks automated requests.`,
+      },
+      {
+        title: "NHL player headshots",
+        sub: "Official NHL.com headshot assets, cached on first profile view",
+        url: "https://assets.nhle.com/mugs/nhl/latest/{player_id}.png",
+        manifest: manifests.headshots,
+        notes: "Fetched lazily one request at a time and stored under data/raw/headshots/; served locally by /api/players/<id>/headshot.",
       },
       {
         title: "NHL Scouting Combine",

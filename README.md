@@ -11,7 +11,7 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 5. **Chunk 5 — local dashboard:** a read-only Flask UI and JSON API over `data/nhl.db` with overview-first tabs for each section, searchable/sortable tables, player/prospect/team detail panels, model validation views, and report previews. No frontend build step and zero network requests while browsing.
 6. **Chunk 6 — team analysis + live updates:** a rolling game cutoff that advances with each MoneyPuck game log update, NHL standings and ESPN injury/IR context, simulated playoff odds, load-bearing player impact (with/without scenarios), injury-adjusted projections, and a polite background updater plus manual Update data button.
 
-> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
+> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`); player headshots come from NHL.com's asset host (`assets.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
 
 ---
 
@@ -49,6 +49,7 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **Overview-first tabs:** every section opens on a light overview (top leaders, key numbers, short explanation) with the full tables, filters, and diagnostics one tab away. Sections: Overview, Current season, Draft prospects, Players, Breakouts & rookies, Teams, Goalies, Models & validation, and Data & sources.
 - **Detail panels:** click any player, prospect, or team to open a slide-over with career/season history, linemates, NCAA/combine context, or team profiles and underlying trends.
 - **Built for exploration:** global player search, sortable and paginated tables, season selectors, breakout/rookie filters, model tab breakdowns, report/preview modal, and read-only access to the local database.
+- **Player headshots:** player profiles show an NHL.com headshot fetched lazily from `https://assets.nhle.com/mugs/nhl/latest/{player_id}.png` on first view and cached under `data/raw/headshots/` with a manifest; subsequent views are served locally with no network request.
 - **Live by construction:** the UI reads the SQLite tables and metadata JSON written by `build` and `model`. Re-run the pipeline and refresh the page; there is no separate frontend database or build step.
 - **Local and read-only:** binds to `127.0.0.1` by default, opens SQLite with `query_only=ON`, and serves only generated report/validation artifacts through the preview route.
 
@@ -56,7 +57,8 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 
 - **Playoff odds:** 4,000 seeded Monte Carlo simulations of each team's remaining games. Team strength blends standings points percentage (65%) with 5-on-5 xG share from MoneyPuck game logs (35%); qualification uses top 3 per division + 2 wild cards per conference. Remaining opponents are treated as average (no strength-of-schedule term).
 - **Injuries / IR:** the official NHL standings API and ESPN's public NHL injury feed are cached under `data/raw/nhl_context/`. IR/Out skaters are unavailable for current odds, Day-To-Day is 50% available. `current_season_projections` gains `injury_status`, `injury_group`, `injury_is_ir`, `injury_is_out`, `availability_factor`, `injury_adjusted_ros_points`, and `injury_adjusted_final_points`; raw model projections are preserved alongside the adjusted values.
-- **Load-bearing players:** for each projected skater, 5-on-5 on-ice vs. off-ice xG differential per 60 is converted to an estimated team-strength swing (shrunk for sample size). Common-random-number with/without scenarios give `playoff_odds_with`, `playoff_odds_without`, `playoff_odds_delta`, and an estimated standings-points swing. Labels: **Load-bearing**, **Important**, **Depth**, **Replaceable**. This directly answers whether a team misses a player or is mostly fine without them.
+- **Load-bearing players:** blends three signals — 5-on-5 on-ice vs. off-ice xG swing (0.18), actual 5-on-5 goal-difference swing (0.05), and team win% with vs. without the player (0.12 weight, shrunk by `eff_n/(eff_n+20)`) — into an estimated team-strength swing. Common-random-number with/without scenarios give `playoff_odds_with`, `playoff_odds_without`, `playoff_odds_delta`, and an estimated standings-points swing. The impact table also records `win_with`, `win_without`, `missed_games`, `win_swing`, `goal_swing_per_game`, `impact_driver`, and physical/energy context (hits, blocks, penalties drawn/taken per game). Labels: **Load-bearing**, **Important**, **Depth**, **Replaceable**. A large well-sampled win% swing can lift a low-event role player; physical stats are context, not part of the score.
+- **Historical comparison (2021–2025):** before choosing weights, load-bearing signals were compared across historical seasons: split-half reliability of within-season win% with/without was near zero (~0.01), and out-of-time correlations of prior-season signals with next-season team underperformance when a player was out were modest overall (xG swing ≈ −0.115 was the most consistent; goal swing ≈ −0.06; win swing ≈ −0.03; energy ≈ −0.02). The current win/loss signal is therefore included at reduced weight with heavy shrinkage so it can catch subtle roles without letting small samples dominate; xG remains the primary signal. Details are cached in `data/raw/game_logs/load_bearing_validation.json` and summarised in `reports/team_analysis_report.md`.
 - **Player + team views:** `team_playoff_odds`, `team_player_impact`, and `team_injuries` tables, plus `reports/team_analysis_report.md` and CSVs under `reports/predictions/`. The Team analysis dashboard view has Overview, Playoff odds, and Load-bearing players tabs; team drawers show the current playoff outlook, injuries, and top load-bearing skaters.
 - **Injury-aware projections in the UI:** current-season leaderboards and player drawers flag IR/Out/DTD players and show injury-adjusted ROS/final points; the team simulation already excludes unavailable players.
 
@@ -145,7 +147,7 @@ Run from the repository root. A **cold** `build` makes about 200 small requests 
 
 ```text
 data/
-├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/, ncaa/, combine/ caches (gitignored)
+├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/, ncaa/, combine/, nhl_context/, headshots/ caches (gitignored)
 ├── nhl.db                        # SQLite database incl. prediction tables (gitignored)
 └── clean_report.json             # validation checks, counts, caveats (gitignored)
 reports/
@@ -413,7 +415,8 @@ nhl_tracker/
 ├── ncaa.py          # NCAA D-I skater stats cache, parser, school/name matching, pre-draft features
 ├── combine.py       # combine top-10 cache/parsers (Topend Sports + official 2026 PDF) and features
 ├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction/research tables
-├── team_analysis.py # playoff Monte Carlo, injury/IR context, load-bearing player impact
+├── team_analysis.py # playoff Monte Carlo, injury/IR context, load-bearing player impact + historical validation
+├── headshots.py     # lazy cached NHL.com player headshots
 ├── update.py        # incremental MoneyPuck/NHL/ESPN updater + background UpdateManager
 ├── web.py           # read-only Flask dashboard, JSON API, detail/file preview routes
 ├── validation.py    # checks + clean_report.json
@@ -439,4 +442,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-60 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, load-bearing tables, dashboard/team-analysis API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
+63 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, dashboard/team-analysis API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).

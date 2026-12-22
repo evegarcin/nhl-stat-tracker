@@ -8,6 +8,7 @@ Run with ``python app.py`` or ``python -m nhl_tracker serve``.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -17,9 +18,11 @@ import pandas as pd
 from flask import Flask, abort, g, jsonify, render_template, request, send_from_directory
 
 from . import __version__
+from .headshots import fetch_headshot
 from .ncaa import _ncaa_name_keys, normalize_school_name
 from .update import UpdateManager
 
+LOGGER = logging.getLogger(__name__)
 ROOT_DIR = Path(__file__).resolve().parent.parent
 APP_NAME = "Puck Lab"
 DATA_TABLES = [
@@ -690,6 +693,15 @@ def create_app(
             ]
         except sqlite3.Error:
             injury_rows = []
+        impact_row = None
+        try:
+            row_impact = connection.execute(
+                "SELECT * FROM team_player_impact WHERE player_id = ? ORDER BY season DESC LIMIT 1",
+                (player_id,),
+            ).fetchone()
+            impact_row = dict(row_impact) if row_impact else None
+        except sqlite3.Error:
+            impact_row = None
         if not injury_rows and projection is not None and "injury_status" in projection.keys():
             if projection["injury_status"]:
                 injury_rows.append(
@@ -750,12 +762,37 @@ def create_app(
                 "seasons": seasons,
                 "projection": dict(projection) if projection else None,
                 "injuries": injury_rows,
+                "impact": impact_row,
+                "headshot_url": f"/api/players/{player_id}/headshot",
                 "linemates": linemates,
                 "linemate_season": latest_season,
                 "linemate_season_label": selected["season_label"],
                 "linemate_type": line_type,
             }
         )
+
+    @app.route("/api/players/<int:player_id>/headshot")
+    def player_headshot(player_id: int):
+        connection = db()
+        exists = connection.execute(
+            "SELECT 1 FROM players WHERE player_id = ? LIMIT 1", (player_id,)
+        ).fetchone()
+        if exists is None:
+            exists = connection.execute(
+                "SELECT 1 FROM current_season_projections WHERE player_id = ? LIMIT 1",
+                (player_id,),
+            ).fetchone()
+        if exists is None:
+            abort(404)
+        try:
+            path = fetch_headshot(player_id, app.config["DATA_DIR"])
+        except Exception as exc:  # network/asset failure falls back to initials in UI
+            LOGGER.debug("Headshot unavailable for %s: %s", player_id, exc)
+            abort(404)
+        response = send_from_directory(
+            str(path.parent), path.name, mimetype="image/png", max_age=86400
+        )
+        return response
 
     @app.route("/api/prospects")
     def prospects():
@@ -973,9 +1010,10 @@ def create_app(
                 dict(r)
                 for r in connection.execute(
                     """
-                    SELECT player_id, player_name, team, position, games_played, projected_ros_points,
-                           injury_adjusted_ros_points, xg_swing_per_game, est_points_swing, points_share,
-                           playoff_odds_delta, injury_status, injury_group, load_bearing_label
+                    SELECT player_id, player_name, team, position, games_played, missed_games, projected_ros_points,
+                           injury_adjusted_ros_points, xg_swing_per_game, goal_swing_per_game, win_swing,
+                           est_points_swing, points_share, impact_driver, playoff_odds_delta,
+                           injury_status, injury_group, load_bearing_label
                     FROM team_player_impact ORDER BY est_points_swing DESC LIMIT 8
                     """
                 )
@@ -1009,8 +1047,12 @@ def create_app(
             "est_points_swing": "est_points_swing",
             "playoff_odds_delta": "playoff_odds_delta",
             "xg_swing_per_game": "xg_swing_per_game",
+            "goal_swing_per_game": "goal_swing_per_game",
+            "win_swing": "win_swing",
+            "missed_games": "missed_games",
             "points_share": "points_share",
             "projected_ros_points": "projected_ros_points",
+            "impact_driver": "impact_driver",
             "injury_adjusted_ros_points": "injury_adjusted_ros_points",
             "toi5v5_per_game": "toi5v5_per_game",
             "games_played": "games_played",
@@ -1179,8 +1221,9 @@ def create_app(
                 dict(r)
                 for r in connection.execute(
                     """
-                    SELECT player_id, player_name, position, games_played, toi5v5_per_game, points_share,
-                           xg_swing_per_game, est_points_swing, injury_status, injury_group,
+                    SELECT player_id, player_name, position, games_played, missed_games, toi5v5_per_game, points_share,
+                           xg_swing_per_game, goal_swing_per_game, win_with, win_without, win_swing,
+                           est_points_swing, injury_status, injury_group, impact_driver,
                            projected_ros_points, injury_adjusted_ros_points, playoff_odds_with,
                            playoff_odds_without, playoff_odds_delta, load_bearing_label
                     FROM team_player_impact WHERE team = ?
@@ -1253,6 +1296,7 @@ def create_app(
             ("ncaa", "data/raw/ncaa/manifest.json"),
             ("combine", "data/raw/combine/manifest.json"),
             ("nhl_context", "data/raw/nhl_context/manifest.json"),
+            ("headshots", "data/raw/headshots/manifest.json"),
         ):
             path = root / rel
             if path.is_file():

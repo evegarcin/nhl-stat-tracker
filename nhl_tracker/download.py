@@ -74,6 +74,18 @@ def validate_payload(
             raise PayloadError("response is not a PDF document")
         return None
 
+    if expect == "image":
+        head = content[:16]
+        if not (
+            head.startswith(b"\x89PNG\r\n\x1a\n")
+            or head.startswith(b"\xff\xd8\xff")
+            or head.startswith(b"GIF87a")
+            or head.startswith(b"GIF89a")
+            or (head[:4] == b"RIFF" and content[8:12] == b"WEBP")
+        ):
+            raise PayloadError("response is not a valid image")
+        return None
+
     if expect == "zip":
         buffer = io.BytesIO(content)
         if not zipfile.is_zipfile(buffer):

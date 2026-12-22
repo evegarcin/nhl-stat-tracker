@@ -195,6 +195,20 @@ def test_team_analysis_tables_if_present():
     assert {"injury_status", "availability_factor", "injury_adjusted_ros_points"}.issubset(
         current_cols
     )
+    assert {"win_with", "win_without", "missed_games", "win_swing", "goal_swing_per_game", "impact_driver"}.issubset(
+        impact.columns
+    )
+    with sqlite3.connect(DB_PATH) as con:
+        validation_meta = con.execute(
+            "SELECT value FROM metadata WHERE key = 'load_bearing_validation'"
+        ).fetchone()
+    if validation_meta is not None:
+        import json
+
+        validation = json.loads(validation_meta[0])
+        assert "split_half_win_swing_corr" in validation
+        assert "out_of_time_corr" in validation
+        assert "xg_swing" in validation["out_of_time_corr"]
     # Injured players have adjusted ROS below raw ROS.
     injured = impact.loc[impact["availability_factor"] < 1]
     if len(injured):

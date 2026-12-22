@@ -53,6 +53,9 @@ DEFAULT_SIMS = 4000
 PLAYOFF_SIMS = 4000
 OT_LOSS_RATE = 0.23
 STRENGTH_SENSITIVITY = 0.18
+GOAL_STRENGTH_SENSITIVITY = 0.05
+WIN_SWING_WEIGHT = 0.12
+WIN_SWING_SHRINK = 20.0
 PLAYOFF_TEAMS_PER_CONFERENCE = 8
 TEAM_STRENGTH_BLEND = 0.65
 
@@ -62,6 +65,8 @@ GAME_LOG_TEAM_COLUMNS = [
     "gameId",
     "gameDate",
     "playerTeam",
+    "opposingTeam",
+    "home_or_away",
     "position",
     "situation",
     "icetime",
@@ -69,10 +74,16 @@ GAME_LOG_TEAM_COLUMNS = [
     "OnIce_A_xGoals",
     "OffIce_F_xGoals",
     "OffIce_A_xGoals",
+    "OnIce_F_goals",
+    "OnIce_A_goals",
     "I_F_points",
     "I_F_goals",
     "I_F_primaryAssists",
     "I_F_secondaryAssists",
+    "I_F_hits",
+    "shotsBlockedByPlayer",
+    "penaltiesDrawn",
+    "penalties",
     "gameScore",
 ]
 
@@ -458,7 +469,7 @@ def _read_game_log(
     raw_game_log_dir: Path,
     game_manifest: dict,
     season: int,
-    cutoff_date: int,
+    cutoff_date: int | None = None,
 ) -> pd.DataFrame:
     entry = next(e for e in game_manifest["files"] if int(e["season"]) == int(season))
     path = Path(raw_game_log_dir) / entry["raw_path"]
@@ -471,38 +482,67 @@ def _read_game_log(
     if missing:
         raise PayloadError(f"{path.name}: missing game-log columns {missing}")
     frame["gameDate"] = pd.to_numeric(frame["gameDate"], errors="coerce")
-    frame = frame.loc[frame["gameDate"] <= int(cutoff_date)].copy()
+    if cutoff_date is not None:
+        frame = frame.loc[frame["gameDate"] <= int(cutoff_date)].copy()
     frame["icetime"] = pd.to_numeric(frame["icetime"], errors="coerce").fillna(0.0)
     return frame
 
 
-def build_team_and_player_metrics(
-    raw_game_log_dir: Path,
-    game_manifest: dict,
-    season: int,
-    cutoff_date: int | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, int]:
-    """Compute team 5-on-5 xG and skater on-ice/off-ice impact from game logs."""
-    raw_game_log_dir = Path(raw_game_log_dir)
-    if cutoff_date is None:
-        cutoff_date, _ = latest_game_date(raw_game_log_dir, game_manifest, season)
-    frame = _read_game_log(raw_game_log_dir, game_manifest, season, cutoff_date)
-    all_rows = frame.loc[
-        (frame["situation"].astype(str).str.lower() == "all") & (frame["icetime"] > 0)
-    ].copy()
+def _team_game_results(all_rows: pd.DataFrame) -> pd.DataFrame:
+    """Derive team win/0.5/0 result per game from credited goals (shootout = 0.5)."""
+    base = (
+        all_rows.groupby(["gameId", "playerTeam"], as_index=False)
+        .agg(
+            goals=("I_F_goals", "sum"),
+            gameDate=("gameDate", "first"),
+            opp=("opposingTeam", "first"),
+            home=("home_or_away", "first"),
+        )
+        .rename(columns={"playerTeam": "team"})
+    )
+    opp = base[["gameId", "team", "goals"]].rename(
+        columns={"team": "opp", "goals": "opp_goals"}
+    )
+    tg = base.merge(opp, on=["gameId", "opp"], how="left")
+    tg["win"] = np.where(
+        tg["goals"] > tg["opp_goals"], 1.0, np.where(tg["goals"] < tg["opp_goals"], 0.0, 0.5)
+    )
+    tg["home_flag"] = (tg["home"].astype(str).str.upper() == "HOME").astype(float)
+    return tg
+
+
+def _compute_season_metrics_from_frame(
+    frame: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Compute team 5v5 metrics, player impact metrics, and team game results."""
+    all_sit = frame.loc[frame["situation"].astype(str).str.lower() == "all"].copy()
+    all_rows = all_sit.loc[all_sit["icetime"] > 0].copy()
     d5 = frame.loc[
         (frame["situation"].astype(str).str.lower() == "5on5") & (frame["icetime"] > 0)
     ].copy()
     if d5.empty:
         raise ValueError("No 5-on-5 rows available for team analysis")
+    team_results = _team_game_results(all_sit)
+    if team_results["win"].notna().any():
+        team_win = team_results.groupby("team")["win"].mean().to_dict()
+    else:
+        team_win = {}
 
     team_game = (
         d5.groupby(["playerTeam", "gameId"], as_index=False)
-        .agg(team_5v5_sec=("icetime", "sum"), on_f=("OnIce_F_xGoals", "sum"), on_a=("OnIce_A_xGoals", "sum"))
+        .agg(
+            team_5v5_sec=("icetime", "sum"),
+            on_f=("OnIce_F_xGoals", "sum"),
+            on_a=("OnIce_A_xGoals", "sum"),
+            on_gf=("OnIce_F_goals", "sum"),
+            on_ga=("OnIce_A_goals", "sum"),
+        )
         .assign(
             team_5v5_sec=lambda x: x["team_5v5_sec"] / 5.0,
             xgf=lambda x: x["on_f"] / 5.0,
             xga=lambda x: x["on_a"] / 5.0,
+            gf=lambda x: x["on_gf"] / 5.0,
+            ga=lambda x: x["on_ga"] / 5.0,
         )
     )
     team_totals = (
@@ -512,6 +552,8 @@ def build_team_and_player_metrics(
             team_5v5_sec=("team_5v5_sec", "sum"),
             team_xgf=("xgf", "sum"),
             team_xga=("xga", "sum"),
+            team_gf=("gf", "sum"),
+            team_ga=("ga", "sum"),
         )
         .rename(columns={"playerTeam": "team"})
     )
@@ -545,10 +587,12 @@ def build_team_and_player_metrics(
             assists_to_date=("I_F_primaryAssists", "sum"),
             game_score_to_date=("gameScore", "sum"),
             icetime_all_to_date=("icetime", "sum"),
+            hits=("I_F_hits", "sum"),
+            blocks=("shotsBlockedByPlayer", "sum"),
+            penalties_drawn=("penaltiesDrawn", "sum"),
+            penalties_taken=("penalties", "sum"),
         )
-        .rename(columns={"I_F_secondaryAssists": "secondary_assists"})
     )
-    # add secondary assists separately (agg above kept primary only)
     secondary = all_rows.groupby("playerId", as_index=False)["I_F_secondaryAssists"].sum()
     points = points.merge(secondary, on="playerId", how="left")
     points["assists_to_date"] = points["assists_to_date"] + points["I_F_secondaryAssists"]
@@ -561,27 +605,40 @@ def build_team_and_player_metrics(
             toi_5v5=("icetime", "sum"),
             on_xgf=("OnIce_F_xGoals", "sum"),
             on_xga=("OnIce_A_xGoals", "sum"),
-            off_xgf=("OffIce_F_xGoals", "sum"),
-            off_xga=("OffIce_A_xGoals", "sum"),
+            on_gf=("OnIce_F_goals", "sum"),
+            on_ga=("OnIce_A_goals", "sum"),
         )
     )
-    metrics = points.merge(p5, on="playerId", how="left").merge(latest, on="playerId", how="left")
-    metrics = metrics.merge(team_totals, on="team", how="left")
-    metrics["games_played"] = pd.to_numeric(metrics["games_played"], errors="coerce").fillna(0)
-    metrics["games_5v5"] = pd.to_numeric(metrics["games_5v5"], errors="coerce").fillna(0)
+    metrics = (
+        points.merge(p5, on="playerId", how="left")
+        .merge(latest, on="playerId", how="left")
+        .merge(team_totals, on="team", how="left")
+    )
+    for col in ("games_played", "games_5v5"):
+        metrics[col] = pd.to_numeric(metrics[col], errors="coerce").fillna(0)
     metrics["toi_5v5"] = pd.to_numeric(metrics["toi_5v5"], errors="coerce").fillna(0.0)
     team_avg_5v5 = metrics["team_5v5_sec"] / metrics["team_games"].replace(0, np.nan)
     metrics["team_5v5_sec_per_game"] = team_avg_5v5
-    metrics["toi5v5_per_game_min"] = metrics["toi_5v5"] / metrics["games_5v5"].replace(0, np.nan) / 60.0
+    metrics["toi5v5_per_game_min"] = (
+        metrics["toi_5v5"] / metrics["games_5v5"].replace(0, np.nan) / 60.0
+    )
     metrics["toi_5v5_share"] = metrics["toi_5v5"] / (
         metrics["games_5v5"] * team_avg_5v5
     ).replace(0, np.nan)
     metrics["off_toi"] = metrics["games_5v5"] * team_avg_5v5 - metrics["toi_5v5"]
-    metrics["on_xgf60"] = metrics["on_xgf"] / metrics["toi_5v5"].replace(0, np.nan) * 3600.0
-    metrics["on_xga60"] = metrics["on_xga"] / metrics["toi_5v5"].replace(0, np.nan) * 3600.0
+    metrics["on_xgf60"] = (
+        metrics["on_xgf"] / metrics["toi_5v5"].replace(0, np.nan) * 3600.0
+    )
+    metrics["on_xga60"] = (
+        metrics["on_xga"] / metrics["toi_5v5"].replace(0, np.nan) * 3600.0
+    )
     metrics["on_ice_xg_diff60"] = metrics["on_xgf60"] - metrics["on_xga60"]
-    team_xgf_in_games = metrics["team_xgf"] / metrics["team_games"].replace(0, np.nan) * metrics["games_5v5"]
-    team_xga_in_games = metrics["team_xga"] / metrics["team_games"].replace(0, np.nan) * metrics["games_5v5"]
+    team_xgf_in_games = (
+        metrics["team_xgf"] / metrics["team_games"].replace(0, np.nan) * metrics["games_5v5"]
+    )
+    team_xga_in_games = (
+        metrics["team_xga"] / metrics["team_games"].replace(0, np.nan) * metrics["games_5v5"]
+    )
     metrics["off_xgf_est"] = team_xgf_in_games - metrics["on_xgf"]
     metrics["off_xga_est"] = team_xga_in_games - metrics["on_xga"]
     metrics["off_xg_diff60"] = (
@@ -592,21 +649,284 @@ def build_team_and_player_metrics(
     metrics["xg_impact_per60"] = metrics["on_ice_xg_diff60"] - metrics["off_xg_diff60"]
     toi_per_game = metrics["toi_5v5"] / metrics["games_5v5"].replace(0, np.nan)
     metrics["xg_swing_per_game_raw"] = metrics["xg_impact_per60"] * (toi_per_game / 3600.0)
+
+    # Actual 5-on-5 goal differential swing (captures finishing/role effects).
+    metrics["on_ice_goal_diff60"] = (
+        (metrics["on_gf"] - metrics["on_ga"]) / metrics["toi_5v5"].replace(0, np.nan) * 3600.0
+    )
+    team_gf_in_games = (
+        metrics["team_gf"] / metrics["team_games"].replace(0, np.nan) * metrics["games_5v5"]
+    )
+    team_ga_in_games = (
+        metrics["team_ga"] / metrics["team_games"].replace(0, np.nan) * metrics["games_5v5"]
+    )
+    metrics["off_goal_diff60"] = (
+        ((team_gf_in_games - metrics["on_gf"]) - (team_ga_in_games - metrics["on_ga"]))
+        / metrics["off_toi"].replace(0, np.nan)
+        * 3600.0
+    )
+    metrics["goal_impact_per60"] = (
+        metrics["on_ice_goal_diff60"] - metrics["off_goal_diff60"]
+    )
+    metrics["goal_swing_per_game_raw"] = (
+        metrics["goal_impact_per60"] * (toi_per_game / 3600.0)
+    )
+
     toi_minutes = metrics["toi_5v5"] / 60.0
     metrics["reliability"] = (toi_minutes / (toi_minutes + 300.0)).clip(0.0, 1.0)
     metrics["xg_swing_per_game"] = (
         metrics["xg_swing_per_game_raw"] * metrics["reliability"]
     ).clip(-0.75, 0.75).fillna(0.0)
+    metrics["goal_swing_per_game"] = (
+        metrics["goal_swing_per_game_raw"] * metrics["reliability"]
+    ).clip(-1.5, 1.5).fillna(0.0)
+
+    # Physical / energy profile (context, not in the load-bearing score).
+    for col, name in (
+        ("hits", "hits_per_game"),
+        ("blocks", "blocks_per_game"),
+        ("penalties_drawn", "penalties_drawn_per_game"),
+        ("penalties_taken", "penalties_taken_per_game"),
+    ):
+        metrics[name] = (
+            pd.to_numeric(metrics[col], errors="coerce").fillna(0.0)
+            / metrics["games_played"].replace(0, np.nan)
+        ).fillna(0.0)
+    metrics["energy_per_game"] = (
+        metrics["hits"] + metrics["blocks"] + 0.5 * (metrics["penalties_drawn"] - metrics["penalties_taken"])
+    ) / metrics["games_played"].replace(0, np.nan)
+
+    # Team win% with vs without player (primary team; games missed within tenure span).
+    metrics["win_with"] = np.nan
+    metrics["win_without"] = np.nan
+    metrics["missed_games"] = 0
+    metrics["tenure_games"] = 0
+    metrics["team_win_pct"] = np.nan
+    metrics["win_swing_raw"] = 0.0
+    metrics["win_swing"] = 0.0
+    team_games_by_team = {
+        t: g[["gameId", "gameDate", "win"]].sort_values(["gameDate", "gameId"])
+        for t, g in team_results.groupby("team")
+    }
+    played_map = {
+        (int(pid), str(team)): set(group["gameId"])
+        for (pid, team), group in all_rows.groupby(["playerId", "playerTeam"])
+    }
+    first_last = (
+        all_rows.groupby(["playerId", "playerTeam"])
+        .agg(first=("gameDate", "min"), last=("gameDate", "max"))
+        .rename_axis(["playerId", "team"])
+    )
+    for idx, row in metrics.iterrows():
+        pid = int(row["playerId"])
+        team = row["team"]
+        if (pid, team) not in first_last.index:
+            continue
+        fl = first_last.loc[(pid, team)]
+        span = team_games_by_team.get(team)
+        if span is None or not len(span):
+            continue
+        span = span.loc[
+            (span["gameDate"] >= fl["first"]) & (span["gameDate"] <= fl["last"])
+        ]
+        if not len(span):
+            continue
+        in_games = played_map.get((pid, team), set())
+        with_df = span.loc[span["gameId"].isin(in_games)]
+        without_df = span.loc[~span["gameId"].isin(in_games)]
+        gp = len(with_df)
+        missed = len(without_df)
+        metrics.at[idx, "tenure_games"] = int(len(span))
+        metrics.at[idx, "missed_games"] = int(missed)
+        metrics.at[idx, "team_win_pct"] = float(team_win.get(team, np.nan))
+        if gp > 0:
+            metrics.at[idx, "win_with"] = float(with_df["win"].mean())
+        if missed > 0:
+            w_without = float(without_df["win"].mean())
+            metrics.at[idx, "win_without"] = w_without
+            raw = float(with_df["win"].mean()) - w_without
+            eff = gp * missed / (gp + missed) if (gp + missed) else 0.0
+            metrics.at[idx, "win_swing_raw"] = raw
+            metrics.at[idx, "win_swing"] = raw * eff / (eff + WIN_SWING_SHRINK)
+        else:
+            metrics.at[idx, "win_swing"] = 0.0
+
     for col in (
         "on_ice_xg_diff60",
         "off_xg_diff60",
         "xg_impact_per60",
         "xg_swing_per_game_raw",
+        "goal_swing_per_game_raw",
+        "on_ice_goal_diff60",
+        "off_goal_diff60",
+        "goal_impact_per60",
         "toi5v5_per_game_min",
         "toi_5v5_share",
+        "energy_per_game",
+        "win_swing",
+        "win_swing_raw",
     ):
         metrics[col] = pd.to_numeric(metrics[col], errors="coerce").fillna(0.0)
+    for col in ("win_with", "win_without", "team_win_pct"):
+        metrics[col] = pd.to_numeric(metrics[col], errors="coerce")
+    return team_totals, metrics, team_results
+
+
+def build_team_and_player_metrics(
+    raw_game_log_dir: Path,
+    game_manifest: dict,
+    season: int,
+    cutoff_date: int | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, int]:
+    """Compute team 5-on-5 xG, win/loss, and skater impact metrics from game logs."""
+    raw_game_log_dir = Path(raw_game_log_dir)
+    if cutoff_date is None:
+        cutoff_date, _ = latest_game_date(raw_game_log_dir, game_manifest, season)
+    frame = _read_game_log(raw_game_log_dir, game_manifest, season, cutoff_date=cutoff_date)
+    team_totals, metrics, _team_results = _compute_season_metrics_from_frame(frame)
     return team_totals, metrics, int(cutoff_date)
+
+
+def evaluate_load_bearing_signals(
+    raw_game_log_dir: Path,
+    game_manifest: dict,
+    seasons: tuple[int, ...] = (2021, 2022, 2023, 2024, 2025),
+) -> dict:
+    """Historical comparison of load-bearing signals (cached JSON).
+
+    Checks (1) split-half reliability of team win% with/without the player within
+    a season and (2) out-of-time correlation of prior-season signals with how
+    much worse the team is without the player next season. This is descriptive
+    evidence for weights; it is not a causal estimate.
+    """
+    raw_game_log_dir = Path(raw_game_log_dir)
+    cache_path = raw_game_log_dir / "load_bearing_validation.json"
+    signature = {
+        str(season): next(
+            (e.get("sha256") for e in game_manifest["files"] if int(e["season"]) == int(season)),
+            None,
+        )
+        for season in seasons
+    }
+    if cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text())
+            if cached.get("signature") == signature:
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    from scipy.stats import spearmanr
+
+    season_metrics: dict[int, pd.DataFrame] = {}
+    split_rows: list[dict] = []
+    for season in seasons:
+        frame = _read_game_log(raw_game_log_dir, game_manifest, season, cutoff_date=None)
+        _, metrics, team_results = _compute_season_metrics_from_frame(frame)
+        metrics = metrics.copy()
+        metrics["season"] = int(season)
+        season_metrics[int(season)] = metrics
+        # Split-half reliability: odd/even team games, primary team.
+        all_sit = frame.loc[frame["situation"].astype(str).str.lower() == "all"].copy()
+        played = all_sit.loc[all_sit["icetime"] > 0]
+        tg = team_results.sort_values(["team", "gameDate", "gameId"]).copy()
+        tg["idx"] = tg.groupby("team").cumcount()
+        played_map = {
+            (int(pid), str(team)): set(group["gameId"])
+            for (pid, team), group in played.groupby(["playerId", "playerTeam"])
+        }
+        primary_team = metrics[["playerId", "team"]].drop_duplicates("playerId")
+        sorted_tg = {
+            team: group for team, group in tg.groupby("team")
+        }
+        for pr in primary_team.itertuples(index=False):
+            team = pr.team
+            group = sorted_tg.get(team)
+            if group is None:
+                continue
+            games = played_map.get((int(pr.playerId), team), set())
+            odd = group.loc[group["idx"] % 2 == 0]
+            even = group.loc[group["idx"] % 2 == 1]
+            odd_games = set(odd["gameId"])
+            even_games = set(even["gameId"])
+            gp_a = len(games & odd_games)
+            gp_b = len(games & even_games)
+            m_a = len(odd_games - games)
+            m_b = len(even_games - games)
+            if gp_a < 8 or gp_b < 8 or m_a < 3 or m_b < 3:
+                continue
+            win_with_a = odd.loc[odd["gameId"].isin(games), "win"].mean()
+            win_without_a = odd.loc[~odd["gameId"].isin(games), "win"].mean()
+            eff = gp_a * m_a / (gp_a + m_a)
+            swing_a = (win_with_a - win_without_a) * eff / (eff + WIN_SWING_SHRINK)
+            target_b = even["win"].mean() - even.loc[~even["gameId"].isin(games), "win"].mean()
+            split_rows.append(
+                {
+                    "season": int(season),
+                    "swing_a": float(swing_a),
+                    "target_b": float(target_b),
+                }
+            )
+    split_frame = pd.DataFrame(split_rows)
+    if len(split_frame) >= 10:
+        split_corr = float(spearmanr(split_frame["swing_a"], split_frame["target_b"]).statistic)
+    else:
+        split_corr = None
+
+    transition_rows = []
+    for prev, nxt in zip(seasons[:-1], seasons[1:]):
+        a = season_metrics[int(prev)]
+        b = season_metrics[int(nxt)]
+        m = a.merge(b, on=["playerId", "team"], suffixes=("_prev", "_next"))
+        m = m.loc[
+            (m["games_played_prev"] >= 20)
+            & (m["missed_games_prev"] >= 5)
+            & (m["games_played_next"] >= 20)
+            & (m["missed_games_next"] >= 5)
+            & (m["tenure_games_prev"] >= 30)
+            & (m["tenure_games_next"] >= 30)
+        ].copy()
+        if len(m) < 20:
+            continue
+        m["target"] = m["win_without_next"] - m["team_win_pct_next"]
+        row = {"from": int(prev), "to": int(nxt), "n": int(len(m))}
+        for col, label in (
+            ("xg_swing_per_game_prev", "xg_swing"),
+            ("goal_swing_per_game_prev", "goal_swing"),
+            ("win_swing_prev", "win_swing"),
+            ("energy_per_game_prev", "energy"),
+        ):
+            value = m[[col, "target"]].dropna()
+            row[label] = float(spearmanr(value[col], value["target"]).statistic) if len(value) >= 10 else None
+        transition_rows.append(row)
+
+    def _mean_metric(key: str) -> float | None:
+        vals = [r[key] for r in transition_rows if r.get(key) is not None]
+        return float(np.mean(vals)) if vals else None
+
+    summary = {
+        "signature": signature,
+        "seasons": list(int(s) for s in seasons),
+        "split_half_win_swing_corr": split_corr,
+        "split_half_n": int(len(split_frame)),
+        "out_of_time_corr": {
+            "xg_swing": _mean_metric("xg_swing"),
+            "goal_swing": _mean_metric("goal_swing"),
+            "win_swing": _mean_metric("win_swing"),
+            "energy": _mean_metric("energy"),
+        },
+        "transitions": transition_rows,
+        "conclusion": (
+            "Prior-season win-swing and energy signals were weak out of time; on-ice xG had the more consistent sign. "
+            "Current-season win% with/without is still included at reduced weight with heavy shrinkage because it captures "
+            "roles xG misses, but small samples should not dominate the label."
+        ),
+        "generated_at_utc": _utc_now(),
+    }
+    _atomic_write(
+        cache_path, (json.dumps(summary, indent=2) + "\n").encode("utf-8")
+    )
+    return summary
 
 
 def compute_strengths(
@@ -882,6 +1202,7 @@ def _load_team_analysis_inputs(
         season,
         cutoff_date,
         games_played,
+        game_manifest,
     )
 
 
@@ -907,7 +1228,10 @@ def run_team_analysis_pipeline(
         season,
         cutoff_date,
         games_played,
+        game_manifest,
     ) = _load_team_analysis_inputs(db_path, data_dir, refresh_context, delay)
+    game_dir = data_dir / "raw" / "game_logs"
+    validation = evaluate_load_bearing_signals(game_dir, game_manifest)
 
     # Match injuries to projections first, then to the broader players table
     # (goalies/depth players not in the skater projection table).
@@ -987,6 +1311,19 @@ def run_team_analysis_pipeline(
                 "xg_impact_per60",
                 "xg_swing_per_game_raw",
                 "xg_swing_per_game",
+                "goal_swing_per_game",
+                "win_with",
+                "win_without",
+                "missed_games",
+                "tenure_games",
+                "team_win_pct",
+                "win_swing_raw",
+                "win_swing",
+                "energy_per_game",
+                "hits_per_game",
+                "blocks_per_game",
+                "penalties_drawn_per_game",
+                "penalties_taken_per_game",
                 "reliability",
                 "team_xg_pct",
             ]
@@ -1006,10 +1343,40 @@ def run_team_analysis_pipeline(
         "xg_impact_per60",
         "xg_swing_per_game_raw",
         "xg_swing_per_game",
+        "goal_swing_per_game",
+        "missed_games",
+        "tenure_games",
+        "win_swing_raw",
+        "win_swing",
+        "energy_per_game",
+        "hits_per_game",
+        "blocks_per_game",
+        "penalties_drawn_per_game",
+        "penalties_taken_per_game",
         "reliability",
     ):
         impact[col] = pd.to_numeric(impact.get(col), errors="coerce").fillna(0.0)
-    impact["strength_delta"] = (STRENGTH_SENSITIVITY * impact["xg_swing_per_game"]).clip(-0.15, 0.15)
+    for col in ("win_with", "win_without", "team_win_pct"):
+        impact[col] = pd.to_numeric(impact.get(col), errors="coerce")
+    impact["xg_strength_delta"] = STRENGTH_SENSITIVITY * impact["xg_swing_per_game"]
+    impact["goal_strength_delta"] = GOAL_STRENGTH_SENSITIVITY * impact["goal_swing_per_game"]
+    impact["win_strength_delta"] = WIN_SWING_WEIGHT * impact["win_swing"]
+    impact["strength_delta"] = (
+        impact["xg_strength_delta"] + impact["goal_strength_delta"] + impact["win_strength_delta"]
+    ).clip(-0.15, 0.15)
+
+    def _driver(row) -> str:
+        components = {
+            "On-ice xG": abs(float(row["xg_strength_delta"])),
+            "Goal differential": abs(float(row["goal_strength_delta"])),
+            "Team win%": abs(float(row["win_strength_delta"])),
+        }
+        best = max(components, key=components.get)
+        if components[best] < 0.002:
+            return "Low signal"
+        return best
+
+    impact["impact_driver"] = impact.apply(_driver, axis=1)
 
     # Team-level simulation parameters.
     team_params = standings[
@@ -1138,9 +1505,15 @@ def run_team_analysis_pipeline(
     def _label(row) -> str:
         delta_odds = row["playoff_odds_delta"]
         points_swing = row["est_points_swing"]
-        if (pd.notna(delta_odds) and delta_odds >= 0.05) or points_swing >= 3.0:
+        win_swing = float(row["win_swing"] or 0.0)
+        missed = float(row["missed_games"] or 0.0)
+        # A large, well-sampled win% swing can elevate a low-event role player,
+        # but requires a bigger missed-game sample than an xG-driven impact.
+        win_load = missed >= 10 and win_swing >= 0.10
+        win_important = missed >= 5 and win_swing >= 0.05
+        if (pd.notna(delta_odds) and delta_odds >= 0.05) or points_swing >= 3.0 or win_load:
             return "Load-bearing"
-        if (pd.notna(delta_odds) and delta_odds >= 0.015) or points_swing >= 1.0:
+        if (pd.notna(delta_odds) and delta_odds >= 0.015) or points_swing >= 1.0 or win_important:
             return "Important"
         if (pd.notna(delta_odds) and delta_odds >= 0.003) or points_swing >= 0.25:
             return "Depth"
@@ -1156,11 +1529,26 @@ def run_team_analysis_pipeline(
         "off_xg_diff60",
         "xg_impact_per60",
         "xg_swing_per_game",
+        "goal_swing_per_game",
+        "win_with",
+        "win_without",
+        "win_swing_raw",
+        "win_swing",
+        "energy_per_game",
+        "hits_per_game",
+        "blocks_per_game",
+        "penalties_drawn_per_game",
+        "penalties_taken_per_game",
         "points_share",
         "strength_delta",
+        "xg_strength_delta",
+        "goal_strength_delta",
+        "win_strength_delta",
         "est_points_swing",
     ):
         impact[col] = pd.to_numeric(impact[col], errors="coerce").round(4)
+    impact["missed_games"] = pd.to_numeric(impact["missed_games"], errors="coerce").fillna(0).round().astype(int)
+    impact["tenure_games"] = pd.to_numeric(impact["tenure_games"], errors="coerce").fillna(0).round().astype(int)
     impact = impact.rename(
         columns={
             "season_label": "season_label",
@@ -1269,10 +1657,25 @@ def run_team_analysis_pipeline(
             .to_dict("records"),
             "context_downloaded_at_utc": context_manifest.get("downloaded_at_utc"),
             "built_at_utc": _utc_now(),
+            "load_bearing_validation": {
+                "split_half_win_swing_corr": validation.get("split_half_win_swing_corr"),
+                "out_of_time_corr": validation.get("out_of_time_corr"),
+                "conclusion": validation.get("conclusion"),
+            },
+            "weights": {
+                "xg_sensitivity": STRENGTH_SENSITIVITY,
+                "goal_sensitivity": GOAL_STRENGTH_SENSITIVITY,
+                "win_swing_weight": WIN_SWING_WEIGHT,
+                "win_swing_shrink": WIN_SWING_SHRINK,
+            },
         }
         con.execute(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
             ("team_analysis_summary", json.dumps(summary)),
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+            ("load_bearing_validation", json.dumps(validation)),
         )
         con.execute(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
@@ -1284,7 +1687,7 @@ def run_team_analysis_pipeline(
         )
         con.execute(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
-            ("team_analysis_method", "Monte Carlo: team strength = 0.65*points% + 0.35*5v5 xG%; 0.18 win-prob sensitivity per xG/game; avg opponent"),
+            ("team_analysis_method", "Monte Carlo: team strength = 0.65*points% + 0.35*5v5 xG%; player impact = 0.18*xG swing + 0.05*5v5 goal-diff swing + 0.12*shrunk team win% with/without; avg opponent"),
         )
         con.commit()
     finally:
@@ -1296,6 +1699,8 @@ def run_team_analysis_pipeline(
     team_playoffs.to_csv(out_dir / "team_playoff_odds.csv", index=False)
     impact.to_csv(out_dir / "team_player_impact.csv", index=False)
     report_path = data_dir.parent / "reports" / "team_analysis_report.md"
+    validation = validation or {}
+    oot = validation.get("out_of_time_corr", {}) or {}
     report_lines = [
         "# Team Analysis — Playoff Odds, Load-Bearing Players, and Injuries",
         "",
@@ -1306,7 +1711,8 @@ def run_team_analysis_pipeline(
         "- **Team strength:** 65% standings points percentage + 35% 5-on-5 xG share from MoneyPuck game logs.",
         "- **Simulation:** 4,000 seeded Monte Carlo seasons of the remaining games; top 3 per division + 2 wild cards per conference qualify.",
         "- **Injuries:** ESPN injury feed; IR/Out = unavailable for the current projection, Day-To-Day = 50% available. Adjusted player ROS points are in `current_season_projections`.",
-        "- **Load-bearing:** player on-ice vs. off-ice 5-on-5 xG swing, shrunk for sample size, converted to team strength with a conservative 0.18 win-probability sensitivity per xG/game. With/without scenario odds use common random numbers.",
+        "- **Load-bearing:** blends on-ice vs. off-ice 5-on-5 xG swing (0.18), actual 5-on-5 goal-difference swing (0.05), and team win% with vs. without the player (0.12 weight, shrunk by `eff_n/(eff_n+20)`). Weights were set conservatively from the historical comparison below so the noisier win/loss signal can lift subtle role players without overriding xG. With/without scenario odds use common random numbers. Physical/energy metrics (hits, blocks, penalties) are reported as context and were not included in the score.",
+        f"- **Historical check (2021–2025):** split-half reliability of team win% with/without was {validation.get('split_half_win_swing_corr', float('nan')):.3f} (n={validation.get('split_half_n', 0)}); mean out-of-time Spearman correlations with next-season team underperformance when the player was out: xG swing {oot.get('xg_swing', float('nan')):.3f}, goal swing {oot.get('goal_swing', float('nan')):.3f}, win swing {oot.get('win_swing', float('nan')):.3f}, energy {oot.get('energy', float('nan')):.3f}. xG had the strongest/most consistent sign; win% swing and energy are noisy, so they are kept at reduced weight or as context rather than driving labels on their own.",
         "",
         "## Playoff odds",
         "",
@@ -1324,15 +1730,15 @@ def run_team_analysis_pipeline(
             "",
             "## Top load-bearing skaters",
             "",
-            "| Player | Team | GP | TOI/GP | xG swing/game | Est. pts swing | Playoff odds delta | Label |",
-            "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+            "| Player | Team | GP | Missed | TOI/GP | xG swing/game | Win swing | Goal swing | Est. pts swing | Playoff odds delta | Driver | Label |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |",
         ]
     )
-    for row in impact.sort_values("est_points_swing", ascending=False).head(20).itertuples(index=False):
+    for row in impact.sort_values("est_points_swing", ascending=False).head(25).itertuples(index=False):
         odds_delta = "—" if pd.isna(row.playoff_odds_delta) else f"{row.playoff_odds_delta:+.1%}"
         report_lines.append(
-            f"| {row.player_name} | {row.team} | {int(row.games_played)} | {row.toi5v5_per_game:.1f} | "
-            f"{row.xg_swing_per_game:+.2f} | {row.est_points_swing:+.1f} | {odds_delta} | {row.load_bearing_label} |"
+            f"| {row.player_name} | {row.team} | {int(row.games_played)} | {int(row.missed_games)} | {row.toi5v5_per_game:.1f} | "
+            f"{row.xg_swing_per_game:+.2f} | {row.win_swing:+.3f} | {row.goal_swing_per_game:+.2f} | {row.est_points_swing:+.1f} | {odds_delta} | {row.impact_driver} | {row.load_bearing_label} |"
         )
     report_lines.extend(
         [

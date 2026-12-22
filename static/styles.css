@@ -492,6 +492,13 @@ table.data.compact thead th { padding: 8px 11px; }
   background: var(--navy-900); color: #fff; border-radius: 10px;
   padding: 18px 20px; margin-bottom: 16px;
 }
+.detail-hero-player { display: flex; align-items: center; gap: 14px; }
+.detail-hero-player > div { min-width: 0; }
+.player-headshot {
+  width: 78px; height: 78px; flex: 0 0 auto; border-radius: 50%;
+  object-fit: cover; object-position: top center;
+  background: #fff; border: 2px solid rgba(255, 255, 255, 0.25);
+}
 .detail-hero h3 { font-size: 21px; font-weight: 700; }
 .detail-hero .dh-sub { color: #b7c5d8; font-size: 12.5px; margin-top: 3px; }
 .detail-hero .dh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
