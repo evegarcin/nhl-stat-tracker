@@ -205,13 +205,29 @@
     return isNum(value) ? Number(value).toFixed(digits) : "—";
   }
 
-  function fmtAmericanOdds(prob) {
+  function fmtRatioOdds(prob) {
     if (!isNum(prob)) return "—";
     const p = Number(prob);
-    if (p >= 0.999) return "Lock";
-    if (p <= 0.001) return "—";
-    if (p > 0.5) return `${Math.round((-100 * p) / (1 - p))}`;
-    return `+${Math.round((100 * (1 - p)) / p)}`;
+    if (p >= 0.995) return "Lock";
+    if (p <= 0.002) return "—";
+    const target = (1 - p) / p;
+    const odds = [
+      [1, 20], [1, 10], [1, 5], [1, 4], [1, 3], [1, 2], [2, 3], [3, 4],
+      [4, 5], [1, 1], [5, 4], [6, 5], [11, 8], [7, 5], [3, 2], [8, 5],
+      [5, 3], [2, 1], [5, 2], [3, 1], [4, 1], [5, 1], [10, 1], [20, 1],
+      [50, 1], [100, 1],
+    ];
+    let best = odds[0];
+    let bestDistance = Infinity;
+    for (const [num, den] of odds) {
+      const ratio = num / den;
+      const distance = Math.abs(Math.log(ratio) - Math.log(target));
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = [num, den];
+      }
+    }
+    return `${best[0]}:${best[1]}`;
   }
 
   function probDecimalCell(value) {
@@ -3435,10 +3451,10 @@
       { key: "power_rank", label: "#", align: "right", render: (r) => fmtInt(r.power_rank) },
       { key: "team", label: "Team", render: (r) => `<span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span>` },
       { key: "conference", label: "Conf" },
-      { key: "playoff_odds", label: "Playoff odds", align: "right", render: (r) => `<span class="strong">${fmtAmericanOdds(r.playoff_odds)}</span>` },
-      { key: "conference_odds", label: "Conference title", align: "right", render: (r) => fmtAmericanOdds(r.conference_odds) },
-      { key: "finals_odds", label: "Finals", align: "right", render: (r) => fmtAmericanOdds(r.finals_odds) },
-      { key: "title_odds", label: "Title", align: "right", render: (r) => `<span class="strong">${fmtAmericanOdds(r.title_odds)}</span>` },
+      { key: "playoff_odds", label: "Playoff odds", align: "right", render: (r) => `<span class="strong">${fmtRatioOdds(r.playoff_odds)}</span>` },
+      { key: "conference_odds", label: "Conference title", align: "right", render: (r) => fmtRatioOdds(r.conference_odds) },
+      { key: "finals_odds", label: "Finals", align: "right", render: (r) => fmtRatioOdds(r.finals_odds) },
+      { key: "title_odds", label: "Title", align: "right", render: (r) => `<span class="strong">${fmtRatioOdds(r.title_odds)}</span>` },
       { key: "prior_playoff_gp", label: "Prior playoff GP", align: "right", render: (r) => fmt(r.prior_playoff_gp, 1) },
       { key: "prior_playoff_clutch", label: "Playoff clutch", align: "right", render: (r) => fmtSigned(r.prior_playoff_clutch, 3) },
       { key: "goalie_prior_delta", label: "Goalie delta", align: "right", render: (r) => fmtSigned(r.goalie_prior_delta, 4) },
