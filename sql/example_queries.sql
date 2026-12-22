@@ -141,3 +141,76 @@ FROM goalie_season_totals
 WHERE season = 2025 AND games_played >= 20
 ORDER BY goals_saved_above_expected DESC
 LIMIT 15;
+
+-- 11. Career arc with draft pedigree, role, and 5-on-5 teammate context.
+SELECT
+    season_label, team, age_at_season_start AS age, games_played AS gp,
+    draft_label, draft_tier, is_rookie_season,
+    points, points_per_game AS ppg, points_per_60,
+    ROUND(power_play_ice_time_per_game / 60.0, 2) AS pp_min_per_game,
+    teammate_ppg_weighted, top_teammate_name,
+    ROUND(teammate_coverage_pct, 2) AS teammate_coverage
+FROM player_season_analysis
+WHERE player_name = 'Connor McDavid'
+ORDER BY season;
+
+-- 12. Breakout seasons in the latest complete season: young skaters with a
+--     meaningful prior-season baseline, ranked by points-per-game jump.
+SELECT
+    player_name, team, age_at_season_start AS age, draft_label,
+    games_played AS gp, prev_points, points, prev_points_per_game, points_per_game,
+    points_per_game_change AS delta_ppg,
+    ROUND(power_play_ice_time_per_game_change / 60.0, 2) AS delta_pp_min,
+    teammate_ppg_change AS delta_teammate_ppg,
+    shooting_pct_change AS delta_shooting_pct,
+    on_ice_x_goals_pct_change AS delta_on_ice_xg_pct,
+    ROUND(teammate_coverage_pct, 2) AS teammate_coverage
+FROM player_season_analysis
+WHERE season = 2025
+  AND games_played >= 50
+  AND prev_games_played >= 40
+  AND age_at_season_start <= 25
+ORDER BY points_per_game_change DESC
+LIMIT 20;
+
+-- 13. Best rookie scoring seasons since 2008-09 (complete seasons, 40+ GP).
+SELECT
+    player_name, season_label, team, age_at_season_start AS age, draft_label,
+    games_played AS gp, points, points_per_game AS ppg,
+    power_play_points AS pp_points,
+    ROUND(power_play_ice_time_per_game / 60.0, 2) AS pp_min_per_game,
+    teammate_ppg_weighted,
+    ROUND(teammate_coverage_pct, 2) AS teammate_coverage
+FROM rookie_seasons
+WHERE is_season_complete = 1 AND games_played >= 40
+ORDER BY points_per_game DESC, points DESC
+LIMIT 20;
+
+-- 14. Rookie seasons by draft tier (complete seasons, 40+ GP).
+SELECT
+    draft_tier,
+    COUNT(*) AS rookie_seasons,
+    ROUND(AVG(games_played), 1) AS avg_gp,
+    ROUND(AVG(age_at_season_start), 1) AS avg_age,
+    ROUND(AVG(points_per_game), 3) AS avg_ppg,
+    ROUND(AVG(power_play_ice_time_per_game) / 60.0, 2) AS avg_pp_min,
+    ROUND(AVG(teammate_ppg_weighted), 3) AS avg_teammate_ppg
+FROM rookie_seasons
+WHERE is_season_complete = 1 AND games_played >= 40
+GROUP BY draft_tier
+ORDER BY CASE draft_tier
+    WHEN 'Top 3' THEN 1 WHEN 'Top 10' THEN 2 WHEN 'Rest of 1st' THEN 3
+    WHEN '2nd-3rd' THEN 4 WHEN '4th-7th' THEN 5 WHEN '8th+' THEN 6 ELSE 7 END;
+
+-- 15. Highest ice-time-weighted teammate scoring context in 2025-26
+--     (min 50 GP and at least 60% tracked 5-on-5 coverage).
+SELECT
+    player_name, team, position, draft_label, games_played AS gp,
+    points_per_game AS ppg, teammate_ppg_weighted, top_teammate_name,
+    ROUND(teammate_coverage_pct, 2) AS teammate_coverage
+FROM player_season_analysis
+WHERE season = 2025
+  AND games_played >= 50
+  AND teammate_coverage_pct >= 0.60
+ORDER BY teammate_ppg_weighted DESC
+LIMIT 15;

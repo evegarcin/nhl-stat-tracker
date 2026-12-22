@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -17,6 +18,9 @@ TABLE_WRITE_ORDER = (
     "team_seasons",
     "line_seasons",
     "line_members",
+    "draft_picks",
+    "nhl_player_details",
+    "player_season_analysis",
 )
 TABLE_NAME_FOR_KIND = {
     "seasons": "seasons",
@@ -26,6 +30,9 @@ TABLE_NAME_FOR_KIND = {
     "teams": "team_seasons",
     "lines": "line_seasons",
     "line_members": "line_members",
+    "draft_picks": "draft_picks",
+    "nhl_player_details": "nhl_player_details",
+    "player_season_analysis": "player_season_analysis",
 }
 
 INDEX_SQL = """
@@ -47,6 +54,19 @@ CREATE INDEX ix_line_seasons_team ON line_seasons(season, team);
 CREATE UNIQUE INDEX ux_line_members
     ON line_members(season, team, line_id, player_id);
 CREATE INDEX ix_line_members_player ON line_members(player_id, season);
+CREATE UNIQUE INDEX ux_draft_picks ON draft_picks(draft_year, overall_pick);
+CREATE UNIQUE INDEX ux_draft_picks_player
+    ON draft_picks(player_id) WHERE player_id IS NOT NULL;
+CREATE INDEX ix_draft_picks_player ON draft_picks(player_id);
+CREATE UNIQUE INDEX ux_nhl_player_details ON nhl_player_details(player_id);
+CREATE UNIQUE INDEX ux_player_season_analysis
+    ON player_season_analysis(season, player_id);
+CREATE INDEX ix_player_season_analysis_player
+    ON player_season_analysis(player_id, season);
+CREATE INDEX ix_player_season_analysis_draft
+    ON player_season_analysis(draft_year, draft_overall_pick);
+CREATE INDEX ix_player_season_analysis_team
+    ON player_season_analysis(season, team);
 """
 
 
@@ -126,6 +146,73 @@ def write_database(
                 "team splits and stints are not available in this table.",
             ),
         ]
+        extras = getattr(clean_data, "extras", {}) or {}
+        draft_meta = extras.get("draft_meta") or {}
+        draft_report = extras.get("draft_match_report") or {}
+        details_meta = extras.get("player_details_meta") or {}
+        if draft_meta:
+            metadata_rows.extend(
+                [
+                    ("draft_source_name", draft_meta.get("source_name") or "NHL.com"),
+                    (
+                        "draft_source_url",
+                        draft_meta.get("source_url")
+                        or "https://api-web.nhle.com/v1/draft/picks/{year}/all",
+                    ),
+                    (
+                        "draft_years_covered",
+                        f"{draft_meta.get('first_draft_year')} to "
+                        f"{draft_meta.get('last_draft_year')} "
+                        f"({len(draft_meta.get('draft_years', []))} draft classes)",
+                    ),
+                    ("draft_picks_total", str(draft_meta.get("picks", ""))),
+                    (
+                        "draft_picks_matched_players",
+                        str(draft_report.get("picks_matched", "")),
+                    ),
+                    (
+                        "draft_match_summary",
+                        json.dumps(
+                            {
+                                "matches_by_method": draft_report.get("matches_by_method", {}),
+                                "players_matched_to_pick": draft_report.get(
+                                    "players_matched_to_pick"
+                                ),
+                                "verified_undrafted_players": draft_report.get(
+                                    "verified_undrafted_players"
+                                ),
+                                "unreviewed_ambiguous_players": len(
+                                    draft_report.get("needs_review_ids", [])
+                                ),
+                            },
+                            sort_keys=True,
+                        ),
+                    ),
+                    (
+                        "nhl_player_details_source",
+                        details_meta.get("source_url")
+                        or "https://api-web.nhle.com/v1/player/{player_id}/landing",
+                    ),
+                    (
+                        "nhl_player_details_count",
+                        str(details_meta.get("players", "")),
+                    ),
+                    (
+                        "rookie_definition",
+                        "First season after 2008-09 in which a skater has >= 25 GP, "
+                        "fewer than 25 GP in all prior seasons in this database, and is "
+                        "age 26 or younger on Oct 1. Players first appearing in 2008-09 "
+                        "are not flagged because pre-2008 games are outside the data.",
+                    ),
+                    (
+                        "teammate_metric_definition",
+                        "Ice-time-weighted scoring rates of the other members of the "
+                        "player's tracked 5-on-5 forward line (forwards) or defence "
+                        "pairing (defencemen), using MoneyPuck line rows. Coverage is "
+                        "tracked_teammate_ice_time / the player's 5-on-5 ice time.",
+                    ),
+                ]
+            )
         connection.executemany(
             "INSERT INTO metadata(key, value) VALUES (?, ?)", metadata_rows
         )

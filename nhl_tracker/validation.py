@@ -149,6 +149,15 @@ def build_validation_report(clean_data: CleanData) -> dict:
             + (f", e.g. {missing_bios[:10]}" if missing_bios else ""),
         )
     )
+    missing_birth_dates = int(tables["players"]["birth_date"].isna().sum())
+    checks.append(
+        _check(
+            "players: birth_date coverage after NHL enrichment",
+            missing_birth_dates == 0,
+            f"{len(bio_ids) - missing_birth_dates} of {len(bio_ids)} have a birth date"
+            + (f"; missing player_ids {tables['players'].loc[tables['players']['birth_date'].isna(), 'player_id'].head(10).tolist()}" if missing_birth_dates else ""),
+        )
+    )
     member_ids = set(tables["line_members"]["player_id"])
     missing_member_bios = sorted(member_ids - bio_ids)
     checks.append(
@@ -196,7 +205,178 @@ def build_validation_report(clean_data: CleanData) -> dict:
             )
         )
 
-    # 8. Season status and current-season caveat.
+    # 8. NHL draft picks and player-to-pick mapping.
+    extras = getattr(clean_data, "extras", {}) or {}
+    draft_meta = extras.get("draft_meta") or {}
+    draft_match = extras.get("draft_match_report") or {}
+    details_meta = extras.get("player_details_meta") or {}
+    draft_report: dict = {}
+    analysis_report: dict = {}
+    tables_for_report = [
+        "seasons",
+        "players",
+        "skaters",
+        "goalies",
+        "teams",
+        "lines",
+        "line_members",
+    ]
+
+    if "draft_picks" in tables:
+        draft = tables["draft_picks"]
+        tables_for_report.append("draft_picks")
+        duplicate_picks = int(draft.duplicated(["draft_year", "overall_pick"]).sum())
+        matched = draft["player_id"].notna()
+        duplicate_players = int(draft.loc[matched, "player_id"].duplicated().sum())
+        unknown_players = sorted(
+            set(draft.loc[matched, "player_id"].astype("int64")) - bio_ids
+        )
+        checks.extend(
+            [
+                _check(
+                    "draft_picks: unique (draft_year, overall_pick)",
+                    duplicate_picks == 0,
+                    f"{len(draft)} picks from {int(draft['draft_year'].min())}–{int(draft['draft_year'].max())}; {duplicate_picks} duplicates",
+                ),
+                _check(
+                    "draft_picks: each MoneyPuck player is linked to at most one pick",
+                    duplicate_players == 0,
+                    f"{int(matched.sum())} picks mapped; {duplicate_players} duplicate player links",
+                ),
+                _check(
+                    "draft_picks: every linked player_id exists in players",
+                    not unknown_players,
+                    f"{len(unknown_players)} unknown" + (f", e.g. {unknown_players[:5]}" if unknown_players else ""),
+                ),
+            ]
+        )
+        if draft_match.get("needs_review_ids"):
+            unresolved = draft_match["needs_review_ids"]
+            warnings.append(
+                f"{len(unresolved)} player(s) still have an ambiguous same-name draft "
+                "candidate because the NHL player lookup was unavailable. They are "
+                "currently left without a draft pick in player_season_analysis: "
+                + ", ".join(str(x) for x in unresolved[:10])
+            )
+        if draft_match.get("api_missing_pick"):
+            warnings.append(
+                f"{len(draft_match['api_missing_pick'])} NHL player draftDetails pick(s) "
+                "were not found in the draft-pick JSON files (see report draft section)."
+            )
+        draft_report = {
+            "source": draft_meta,
+            "matching": {
+                key: draft_match.get(key)
+                for key in (
+                    "players_total",
+                    "players_matched_to_pick",
+                    "players_not_matched",
+                    "matches_by_method",
+                    "enriched_players_checked",
+                    "verified_undrafted_players",
+                    "picks_total",
+                    "picks_matched",
+                    "picks_unmatched",
+                    "api_missing_pick",
+                )
+            },
+            "unresolved_needs_review": len(draft_match.get("needs_review_ids", [])),
+            "unresolved_examples": draft_match.get("needs_review_examples", []),
+            "nhl_player_details": details_meta,
+        }
+
+    if "nhl_player_details" in tables:
+        details_frame = tables["nhl_player_details"]
+        tables_for_report.append("nhl_player_details")
+        duplicate_details = int(details_frame.duplicated(["player_id"]).sum())
+        checks.append(
+            _check(
+                "nhl_player_details: unique player_id",
+                duplicate_details == 0 and len(details_frame) == len(set(details_frame["player_id"])),
+                f"{len(details_frame)} fetched players; {duplicate_details} duplicates",
+            )
+        )
+
+    # 9. Player-season analysis table.
+    if "player_season_analysis" in tables:
+        analysis = tables["player_season_analysis"]
+        tables_for_report.append("player_season_analysis")
+        duplicate_analysis = int(analysis.duplicated(["season", "player_id"]).sum())
+        analysis_ids = set(analysis["player_id"].astype("int64"))
+        unknown_analysis = sorted(analysis_ids - bio_ids)
+        draft_consistency = int(
+            ((analysis["is_drafted"] == 1) != analysis["draft_year"].notna()).sum()
+        )
+        rookie_counts = (
+            analysis.loc[analysis["is_rookie_season"] == 1]
+            .groupby("player_id")
+            .size()
+        )
+        multi_rookie = int((rookie_counts > 1).sum())
+        missing_age = int(analysis["age_at_season_start"].isna().sum())
+        coverage = analysis["teammate_coverage_pct"].dropna().astype(float)
+        teammate_missing = int(analysis["teammate_ppg_weighted"].isna().sum())
+        teammate_coverage = (
+            float((analysis["teammate_ppg_weighted"].notna()).mean())
+            if len(analysis)
+            else 0.0
+        )
+        checks.extend(
+            [
+                _check(
+                    "player_season_analysis: one row per skater-season",
+                    duplicate_analysis == 0 and len(analysis) == len(skaters_all),
+                    f"{len(analysis)} rows vs {len(skaters_all)} skater-season all rows; {duplicate_analysis} duplicate keys",
+                ),
+                _check(
+                    "player_season_analysis: every player_id exists in players",
+                    not unknown_analysis,
+                    f"{len(unknown_analysis)} unknown" + (f", e.g. {unknown_analysis[:5]}" if unknown_analysis else ""),
+                ),
+                _check(
+                    "player_season_analysis: draft fields are internally consistent",
+                    draft_consistency == 0,
+                    f"{draft_consistency} rows where is_drafted disagrees with draft_year",
+                ),
+                _check(
+                    "player_season_analysis: at most one rookie season per player",
+                    multi_rookie == 0,
+                    f"{int((analysis['is_rookie_season'] == 1).sum())} rookie seasons across {analysis.loc[analysis['is_rookie_season'] == 1, 'player_id'].nunique()} players; {multi_rookie} players with multiple",
+                ),
+                _check(
+                    "player_season_analysis: teammate quality available for >= 95% of rows",
+                    teammate_coverage >= 0.95,
+                    f"{teammate_coverage:.1%} of rows have teammate quality; median tracked 5v5 coverage {float(coverage.median()):.1%}" if len(coverage) else "no teammate coverage values",
+                ),
+            ]
+        )
+        if missing_age:
+            warnings.append(
+                f"{missing_age} player-season rows still lack age_at_season_start after NHL enrichment."
+            )
+        if len(coverage):
+            warnings.append(
+                "Teammate quality uses MoneyPuck's tracked 5-on-5 lines/pairings. "
+                f"Median player-season coverage is {float(coverage.median()):.1%} of the player's "
+                f"5-on-5 ice time (5th–95th percentile {float(coverage.quantile(0.05)):.1%}–"
+                f"{float(coverage.quantile(0.95)):.1%}); values slightly above 100% reflect "
+                "source line ice-time overlap, and from 2019 onward line rows cover only a "
+                "subset of actual lines, so low-coverage player-seasons should be treated as noisy."
+            )
+        analysis_report = {
+            "rows": int(len(analysis)),
+            "rookie_seasons": int((analysis["is_rookie_season"] == 1).sum()),
+            "rookie_players": int(analysis.loc[analysis["is_rookie_season"] == 1, "player_id"].nunique()),
+            "drafted_player_seasons": int((analysis["is_drafted"] == 1).sum()),
+            "undrafted_player_seasons": int((analysis["is_drafted"] == 0).sum()),
+            "missing_age_rows": missing_age,
+            "teammate_quality_rows_missing": teammate_missing,
+            "teammate_coverage_median": float(coverage.median()) if len(coverage) else None,
+            "teammate_coverage_p05": float(coverage.quantile(0.05)) if len(coverage) else None,
+            "teammate_coverage_p95": float(coverage.quantile(0.95)) if len(coverage) else None,
+        }
+
+    # 10. Season status and current-season caveat.
     season_dim = tables["seasons"]
     in_progress = season_dim.loc[season_dim["is_complete"] == 0, "season_label"].tolist()
     if in_progress:
@@ -229,6 +409,16 @@ def build_validation_report(clean_data: CleanData) -> dict:
             "minus goals against.",
             "Rates are computed from totals without minimum-games filters. Apply your "
             "own games-played / ice-time threshold for any ranking or model.",
+            "NHL draft picks are 1979-2026 from the official NHL.com API. Players not "
+            "linked to a pick are treated as undrafted; this is usually correct, but a "
+            "name/position/age edge case could be missed. "
+            f"{details_meta.get('players', 0)} players were verified directly from NHL "
+            "player landing data. Draft team is the drafting club "
+            "and is not tied to modern franchise codes for historical picks.",
+            "is_rookie_season is a proxy: first season after 2008-09 with >= 25 GP, "
+            "fewer than 25 prior GP in this database, and age <= 26 on Oct 1. Players "
+            "already established in 2008-09 are not flagged, and rare late-blooming or "
+            "split-season cases may differ from the official Calder definition.",
         ]
     )
     for schema_warning in clean_data.schema_warnings:
@@ -255,16 +445,10 @@ def build_validation_report(clean_data: CleanData) -> dict:
                 "rows": int(len(tables[name])),
                 "columns": int(len(tables[name].columns)),
             }
-            for name in (
-                "seasons",
-                "players",
-                "skaters",
-                "goalies",
-                "teams",
-                "lines",
-                "line_members",
-            )
+            for name in tables_for_report
         },
+        "draft": draft_report,
+        "analysis": analysis_report,
         "coercion_issues": clean_data.coercion_issues,
         "checks": checks,
         "warnings": warnings,

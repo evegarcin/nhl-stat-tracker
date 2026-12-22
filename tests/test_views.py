@@ -193,6 +193,45 @@ def _tables():
         ]
     )
     members = build_line_members(lines)
+    draft_picks = pd.DataFrame(
+        [
+            {
+                "draft_year": 2018,
+                "round": 1,
+                "pick_in_round": 1,
+                "overall_pick": 1,
+                "team_abbrev": "EDM",
+                "team_name": "Edmonton Oilers",
+                "team_pick_history": "EDM",
+                "player_name": "Star Center",
+                "first_name": "Star",
+                "last_name": "Center",
+                "name_key": "star center",
+                "position_code": "C",
+                "country_code": "CAN",
+                "height_inches": 73,
+                "weight_lbs": 190,
+                "amateur_league": "OHL",
+                "amateur_club": "Erie",
+                "player_id": 1000001,
+                "match_method": "name_exact",
+            }
+        ]
+    )
+    player_season_analysis = pd.DataFrame(
+        [
+            {
+                "season": 2025,
+                "player_id": 1000001,
+                "player_name": "Star Center",
+                "team": "EDM",
+                "draft_year": 2018,
+                "draft_overall_pick": 1,
+                "is_rookie_season": 1,
+                "points_per_game": 1.3,
+            }
+        ]
+    )
     return {
         "seasons": seasons,
         "players": players,
@@ -201,6 +240,9 @@ def _tables():
         "teams": teams,
         "lines": lines,
         "line_members": members,
+        "draft_picks": draft_picks,
+        "nhl_player_details": pd.DataFrame(columns=["player_id"]),
+        "player_season_analysis": player_season_analysis,
     }
 
 
@@ -310,3 +352,16 @@ def test_metadata_and_integrity(conn):
     assert metadata["in_progress_seasons"] == "none"
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert conn.execute("SELECT COUNT(*) FROM forward_line_pairs").fetchone()[0] == 3
+
+
+def test_draft_and_rookie_views(conn):
+    draft = _one(conn, "SELECT * FROM player_draft WHERE player_id = 1000001")
+    assert draft["draft_year"] == 2018
+    assert draft["draft_round"] == 1
+    assert draft["draft_overall_pick"] == 1
+    assert draft["draft_team_abbrev"] == "EDM"
+    assert draft["match_method"] == "name_exact"
+
+    rookies = conn.execute("SELECT * FROM rookie_seasons").fetchall()
+    assert len(rookies) == 1
+    assert dict(rookies[0])["player_name"] == "Star Center"

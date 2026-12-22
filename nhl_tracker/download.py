@@ -30,7 +30,7 @@ LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 USER_AGENT = (
-    "nhl-stat-tracker/0.1 (personal, non-commercial research; "
+    "nhl-stat-tracker/0.2 (personal, non-commercial research; "
     "polite cached downloader for linked MoneyPuck files)"
 )
 RETRYABLE_STATUS = {429, 403, 502, 503, 504}
@@ -109,6 +109,16 @@ def validate_payload(
             raise PayloadError("empty text response")
         return None
 
+    if expect == "json":
+        stripped = content.lstrip()
+        if not stripped or stripped[:1] not in (b"{", b"["):
+            raise PayloadError("response is not a JSON object or array")
+        try:
+            json.loads(content.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise PayloadError(f"invalid JSON response: {exc}") from exc
+        return None
+
     if expect == "csv":
         sample = content[:32768].decode("utf-8-sig", errors="replace")
         first_line = next((line for line in sample.splitlines() if line.strip()), "")
@@ -139,6 +149,7 @@ class PoliteDownloader:
         max_retries: int = 4,
         backoff: float = 4.0,
         session: requests.Session | None = None,
+        user_agent: str | None = None,
         sleep=time.sleep,
         clock=time.monotonic,
     ) -> None:
@@ -147,7 +158,7 @@ class PoliteDownloader:
         self.max_retries = max_retries
         self.backoff = backoff
         self.session = session or requests.Session()
-        self.session.headers.update({"User-Agent": USER_AGENT})
+        self.session.headers.update({"User-Agent": user_agent or USER_AGENT})
         self._sleep = sleep
         self._clock = clock
         self._last_request_at: float | None = None
@@ -177,6 +188,7 @@ class PoliteDownloader:
             "html": "text/html,application/xhtml+xml",
             "csv": "text/csv, text/plain, */*",
             "text": "text/plain, */*",
+            "json": "application/json, */*",
         }.get(expect, "*/*")
 
         last_error = "unknown error"

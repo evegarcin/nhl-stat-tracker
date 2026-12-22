@@ -6,6 +6,8 @@
 --   * ice_time is in seconds, so per-60 rates multiply by 3600.
 --   * season 2026 = 2026-27; check is_season_complete / season_status.
 
+DROP VIEW IF EXISTS rookie_seasons;
+DROP VIEW IF EXISTS player_draft;
 DROP VIEW IF EXISTS forward_line_pairs;
 DROP VIEW IF EXISTS skater_linemates;
 DROP VIEW IF EXISTS line_combos;
@@ -287,3 +289,27 @@ JOIN skater_linemates AS b
  AND b.line_id = a.line_id
  AND b.ordinal > a.ordinal
 WHERE a.line_type = 'line';
+
+-- Draft-pick mapping as a compact player dimension. Every matched player has
+-- at most one row here; players absent from this view are treated as undrafted.
+CREATE VIEW player_draft AS
+SELECT
+    player_id,
+    draft_year,
+    round AS draft_round,
+    overall_pick AS draft_overall_pick,
+    team_abbrev AS draft_team_abbrev,
+    team_name AS draft_team_name,
+    position_code AS draft_position_code,
+    country_code AS draft_country_code,
+    amateur_league AS draft_amateur_league,
+    amateur_club AS draft_amateur_club,
+    match_method
+FROM draft_picks
+WHERE player_id IS NOT NULL;
+
+-- The analysis table filtered to the rookie-season proxy (see README).
+CREATE VIEW rookie_seasons AS
+SELECT *
+FROM player_season_analysis
+WHERE is_rookie_season = 1;

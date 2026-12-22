@@ -172,6 +172,7 @@ class CleanData:
     seasons: list[int]
     coercion_issues: dict[str, int] = field(default_factory=dict)
     schema_warnings: list[str] = field(default_factory=list)
+    extras: dict = field(default_factory=dict)
 
 
 def season_label(season: int) -> str:
