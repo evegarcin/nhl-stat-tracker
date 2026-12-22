@@ -201,6 +201,16 @@
     return `<div class="prob-bar"><span class="prob-track"><span class="prob-fill" style="width:${pct.toFixed(1)}%"></span></span><span>${pct.toFixed(1)}%</span></div>`;
   }
 
+  function fmtProb(value, digits = 3) {
+    return isNum(value) ? Number(value).toFixed(digits) : "—";
+  }
+
+  function probDecimalCell(value) {
+    if (!isNum(value)) return "—";
+    const pct = Math.max(0, Math.min(100, Number(value) * 100));
+    return `<div class="prob-bar"><span class="prob-track"><span class="prob-fill" style="width:${pct.toFixed(1)}%"></span></span><span>${fmtProb(value, 3)}</span></div>`;
+  }
+
   function loadingHtml(label = "Loading…") {
     return `<div class="skeleton"><div class="sk-line w40"></div><div class="sk-line"></div><div class="sk-line"></div><div class="sk-line w60"></div><span class="muted small">${esc(label)}</span></div>`;
   }
@@ -643,13 +653,13 @@
     const projectionCards = isGoalie ? `
       <div class="detail-grid">
         <div class="detail-kv"><div class="k">Goalie rank</div><div class="v">#${fmtInt(row.goalie_prospect_rank)}</div></div>
-        <div class="detail-kv"><div class="k">P(50+ GP)</div><div class="v">${fmtPct(row.p_goalie_50gp)}</div></div>
+        <div class="detail-kv"><div class="k">P(50+ GP)</div><div class="v">${fmtProb(row.p_goalie_50gp, 3)}</div></div>
         <div class="detail-kv"><div class="k">Combine perf score</div><div class="v">${fmt(row.combine_perf_score, 3)}</div></div>
         <div class="detail-kv"><div class="k">Combine top-10s</div><div class="v">${fmtInt(row.combine_perf_top10_count)}</div></div>
       </div>` : `
       <div class="detail-grid">
         <div class="detail-kv"><div class="k">Skater rank</div><div class="v">#${fmtInt(row.skater_prospect_rank)}</div></div>
-        <div class="detail-kv"><div class="k">P(100+ GP regular)</div><div class="v">${fmtPct(row.p_nhl_regular_100gp)}</div></div>
+        <div class="detail-kv"><div class="k">P(100+ GP regular)</div><div class="v">${fmtProb(row.p_nhl_regular_100gp, 3)}</div></div>
         <div class="detail-kv"><div class="k">PPG if regular</div><div class="v">${fmt(row.projected_career_ppg_if_regular, 3)}</div></div>
         <div class="detail-kv"><div class="k">80% PI</div><div class="v">${fmt(row.projected_career_ppg_pi80_low, 2)} – ${fmt(row.projected_career_ppg_pi80_high, 2)}</div></div>
         <div class="detail-kv"><div class="k">Unconditional PPG</div><div class="v">${fmt(row.expected_career_ppg_unconditional, 3)}</div></div>
@@ -997,7 +1007,7 @@
           <button class="mini-name" data-prospect-pick="${p.overall_pick}">${esc(p.player_name)}</button>
           <div class="mini-sub">Pick #${p.overall_pick} · ${esc(p.position_code)} · Now: ${esc(p.current_team ? `${p.current_team} (NHL)` : "not yet in NHL")} · Drafted from: ${esc(p.amateur_club ? `${p.amateur_club} (${p.amateur_league || "—"})` : p.amateur_league || "—")}</div>
         </div>
-        <div class="mini-stat"><strong>${fmtPct(p.p_nhl_regular_100gp, 0)}</strong><span>${fmt(p.expected_career_ppg_unconditional, 2)} uncond. PPG</span></div>
+        <div class="mini-stat"><strong>${fmtProb(p.p_nhl_regular_100gp, 3)}</strong><span>P(regular) · ${fmt(p.expected_career_ppg_unconditional, 2)} uncond. PPG</span></div>
       </div>`).join("");
 
     const seasonLabel = meta.latest_season ? meta.latest_season.season_label : "";
@@ -1506,7 +1516,7 @@
             <button class="mini-name" data-prospect-pick="${r.overall_pick}">${esc(r.player_name)}</button>
             <div class="mini-sub">Pick #${r.overall_pick} · ${esc(r.position_code)} · Now: ${esc(r.current_team ? `${r.current_team} (NHL)` : "not yet in NHL")} · From: ${esc(r.amateur_club ? `${r.amateur_club} (${r.draft_league || r.amateur_league || "—"})` : r.draft_league || r.amateur_league || "—")}</div>
           </div>
-          <div class="mini-stat"><strong>${fmtPct(r.p_nhl_regular_100gp, 0)}</strong><span>${fmt(r.expected_career_ppg_unconditional, 2)} uncond. PPG</span></div>
+          <div class="mini-stat"><strong>${fmtProb(r.p_nhl_regular_100gp, 3)}</strong><span>P(regular) · ${fmt(r.expected_career_ppg_unconditional, 2)} uncond. PPG</span></div>
         </div>`).join("");
       const goalieRows = goalies.rows.map((r, idx) => `
         <div class="mini-row">
@@ -1515,7 +1525,7 @@
             <button class="mini-name" data-prospect-pick="${r.overall_pick}">${esc(r.player_name)}</button>
             <div class="mini-sub">Pick #${r.overall_pick} · ${esc(r.country_code || "—")} · Now: ${esc(r.current_team ? `${r.current_team} (NHL)` : "not yet in NHL")}</div>
           </div>
-          <div class="mini-stat"><strong>${fmtPct(r.p_goalie_50gp, 0)}</strong><span>P(50+ GP)</span></div>
+          <div class="mini-stat"><strong>${fmtProb(r.p_goalie_50gp, 3)}</strong><span>P(50+ GP)</span></div>
         </div>`).join("");
       container.innerHTML = `
         <div class="overview-stats four">
@@ -1657,7 +1667,7 @@
             <td>${esc(r.country_code || "—")}</td>
             <td>${nowCell(r)}</td>
             <td>${fromCell(r)}</td>
-            <td class="right strong">${fmtPct(r.p_goalie_50gp, 1)}</td>
+            <td class="right strong">${fmtProb(r.p_goalie_50gp, 3)}</td>
             <td class="right">${Number(r.combine_any_perf_top10) === 1 ? fmt(r.combine_perf_score, 3) : "—"}</td>
             <td class="right">${fmtInt(r.combine_perf_top10_count)}</td>
           </tr>`;
@@ -1677,7 +1687,7 @@
           <td>${esc(r.country_code || "—")}</td>
           <td>${nowCell(r)}</td>
           <td>${fromCell(r)}</td>
-          <td class="right">${probCell(r.p_nhl_regular_100gp)}</td>
+          <td class="right">${probDecimalCell(r.p_nhl_regular_100gp)}</td>
           <td class="right"><span class="strong">${fmt(r.projected_career_ppg_if_regular, 2)}</span><div class="small muted">${fmt(r.projected_career_ppg_pi80_low, 2)}–${fmt(r.projected_career_ppg_pi80_high, 2)}</div></td>
           <td class="right strong">${fmt(r.expected_career_ppg_unconditional, 3)}</td>
           <td class="right">${ncaa}</td>
