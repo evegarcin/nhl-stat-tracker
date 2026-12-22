@@ -1,6 +1,6 @@
 # Prediction Report — 2026-27 current season & 2026 NHL draft prospects
 
-Generated 2026-12-22 19:01 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
+Generated 2026-12-22 20:22 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
 
 **Data credit:** MoneyPuck.com (season stats, game logs, lines) and NHL.com (draft picks).
 
@@ -14,7 +14,7 @@ Generated 2026-12-22 19:01 UTC from `data/nhl.db` and cached MoneyPuck game logs
 
 - **NCAA + combine enrichment tested, not retained:** 85 of 2081 skater picks have pre-draft NCAA seasons and 460 have combine performance top-10s; neither block improved holdout/CV accuracy. The data and features are stored for scouting context and future modeling; final prospect rankings are unchanged (section 2.5).
 
-- **Important:** the final prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. Current-season projections are pace-based and do not model future injuries; read the assumption and caveat sections before using either in decisions.
+- **Important:** the final prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. The raw current-season model is pace-based; injury/IR availability adjustments and team playoff odds are applied separately in the team analysis layer. Read the assumption and caveat sections before using either in decisions.
 
 ## 1. Current-season projections — 2026-27
 
@@ -395,7 +395,7 @@ python -m nhl_tracker model --refresh # re-download game logs + NCAA + combine, 
 
 ## 4. Caveats
 
-- **Cutoff and target:** historical models and the live snapshot use Dec 21 data. The 2026-27 snapshot is after games through Dec 21, 2026 (34–39 team games). Training seasons are 2021-22 through 2025-26, all 82-game seasons; 2020-21 (56 games) is not used. The target is rest-of-season points per remaining team game, so projections assume the player remains available for team games; no injury model is included.
+- **Cutoff and target:** historical training/validation snapshots use Dec 21 data; the live 2026-27 snapshot uses the latest cached game date (20261221; 589 games). Training seasons are 2021-22 through 2025-26, all 82-game seasons; 2020-21 (56 games) is not used. The target is rest-of-season points per remaining team game, so projections assume the player remains available for team games; no injury model is included.
 - **Heteroskedasticity and non-normality are present in the current-season residuals.** This is why inference uses robust covariance and intervals use conformal residuals. Do not interpret classical OLS standard errors or normal-theory prediction intervals from this model.
 - **Current-season model inputs:** current PPG, prior PPG, GP at cutoff, a PPG×GP reliability interaction, power-play time share, on-ice xG%, age, and position for returning skaters; current PPG, GP, and the interaction for rookies. Teammate quality is in `player_season_analysis` but was not retained: current-season line data is full-season/leaky, and exploratory prior-season teammate/role context added collinearity (VIF > 6) without a meaningful validation gain.
 - **Prospect probability calibration drift:** the 2016–2018 holdout had a 29.0% regular rate versus 35.1% in 2008–2015, so the holdout over-predicted in level (Hosmer–Lemeshow p < 0.001). The final model refits on 2008–2018, but 2026 probabilities should be treated as relative rankings with a few points of possible level error. The goalie model is based on only 67 regular events across 241 picks.

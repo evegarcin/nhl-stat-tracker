@@ -28,6 +28,8 @@ from .nhl_players import (
     fill_missing_bio_fields,
     load_player_details,
 )
+from .team_analysis import run_team_analysis_pipeline
+from .update import UpdateManager, run_update
 from .validation import build_validation_report, write_report
 
 LOGGER = logging.getLogger("nhl_tracker")
@@ -257,6 +259,69 @@ def run_model(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_team(args: argparse.Namespace) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    data_dir = Path(args.data_dir)
+    db_path = Path(args.db) if args.db else data_dir / "nhl.db"
+    if not db_path.is_file():
+        print(f"Database not found: {db_path}. Run `python -m nhl_tracker build` and `model` first.")
+        return 1
+    summary = run_team_analysis_pipeline(
+        db_path,
+        data_dir,
+        refresh_context=args.refresh,
+        delay=args.delay,
+        sims=args.sims,
+    )
+    print()
+    print("Team analysis complete")
+    print(
+        f"As of {summary['as_of_date']}: {summary['teams']} teams, "
+        f"{summary['injuries']} injuries ({summary['ir_count']} IR), "
+        f"{summary['players']} skater impact rows, {summary['sims']} simulations."
+    )
+    for row in summary["top_playoff_odds"]:
+        print(f"  {row['team']}: {row['playoff_odds']:.1%} playoff odds")
+    return 0
+
+
+def run_update_cli(args: argparse.Namespace) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    data_dir = Path(args.data_dir)
+    db_path = Path(args.db) if args.db else data_dir / "nhl.db"
+    if not db_path.is_file():
+        print(f"Database not found: {db_path}. Run `python -m nhl_tracker build` first.")
+        return 1
+    try:
+        result = run_update(
+            db_path,
+            data_dir,
+            force=args.force,
+            delay=args.delay,
+            refresh_context=not args.skip_context,
+        )
+    except Exception as exc:
+        print(f"Update failed: {type(exc).__name__}: {exc}")
+        return 1
+    print()
+    print(f"Update status: {result.get('status')}")
+    for message in result.get("messages", []):
+        print(f"  - {message}")
+    if result.get("ran_model"):
+        print("  - Refit current-season and prospect models.")
+    if result.get("ran_team_analysis"):
+        print("  - Rebuilt playoff odds, injuries, and load-bearing tables.")
+    return 0
+
+
 def run_serve(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
     db_path = Path(args.db) if args.db else data_dir / "nhl.db"
@@ -268,8 +333,23 @@ def run_serve(args: argparse.Namespace) -> int:
     except ImportError as exc:  # pragma: no cover - dependency guard
         print(f"Flask is required for the UI. Install requirements first: {exc}")
         return 1
-    app = create_app(db_path=db_path)
+    app = create_app(db_path=db_path, data_dir=data_dir)
+    updater = None
+    if args.auto_update:
+        updater = UpdateManager(
+            db_path,
+            data_dir,
+            interval_minutes=args.refresh_minutes,
+            delay=args.delay,
+        )
+        app.config["UPDATER"] = updater
+        updater.start()
     print(f"Puck Lab running at http://{args.host}:{args.port} (db: {db_path})")
+    if updater is not None:
+        print(
+            f"Auto-update enabled: checking every {args.refresh_minutes:g} minutes "
+            "(MoneyPuck, NHL standings, ESPN injuries)."
+        )
     app.run(host=args.host, port=args.port, debug=args.debug)
     return 0
 
@@ -368,6 +448,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     model.set_defaults(func=run_model)
 
+    team = subparsers.add_parser(
+        "team",
+        help="Build team playoff odds, injury adjustments, and load-bearing player tables.",
+    )
+    team.add_argument("--data-dir", default="data", help="Directory containing nhl.db and raw/.")
+    team.add_argument("--db", default=None, help="Optional SQLite path.")
+    team.add_argument("--refresh", action="store_true", help="Refresh NHL standings and ESPN injuries.")
+    team.add_argument("--delay", type=float, default=1.0, help="Seconds between context requests (default: 1.0).")
+    team.add_argument("--sims", type=int, default=4000, help="Monte Carlo simulations (default: 4000).")
+    team.set_defaults(func=run_team)
+
+    update = subparsers.add_parser(
+        "update",
+        help="Check MoneyPuck/NHL/ESPN updates and refresh models + team analysis only if changed.",
+    )
+    update.add_argument("--data-dir", default="data", help="Directory containing nhl.db and raw/.")
+    update.add_argument("--db", default=None, help="Optional SQLite path.")
+    update.add_argument("--force", action="store_true", help="Refresh current game log and refit even if update time is unchanged.")
+    update.add_argument("--delay", type=float, default=1.0, help="Seconds between update requests (default: 1.0).")
+    update.add_argument("--skip-context", action="store_true", help="Skip refreshing standings/injuries.")
+    update.set_defaults(func=run_update_cli)
+
     serve = subparsers.add_parser(
         "serve",
         help="Launch the local read-only web dashboard (Flask) over the built database.",
@@ -377,6 +479,15 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     serve.add_argument("--port", type=int, default=5000, help="Bind port (default: 5000).")
     serve.add_argument("--debug", action="store_true", help="Run Flask in debug mode.")
+    serve.add_argument(
+        "--no-auto-update",
+        dest="auto_update",
+        action="store_false",
+        help="Disable background MoneyPuck/NHL/ESPN update checks.",
+    )
+    serve.set_defaults(auto_update=True)
+    serve.add_argument("--refresh-minutes", type=float, default=15.0, help="Minutes between background update checks (default: 15).")
+    serve.add_argument("--delay", type=float, default=1.0, help="Seconds between update requests (default: 1.0).")
     serve.set_defaults(func=run_serve)
     return parser
 

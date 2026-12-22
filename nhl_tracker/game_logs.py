@@ -49,6 +49,8 @@ GAME_LOG_USECOLS = [
     "gameId",
     "gameDate",
     "playerTeam",
+    "opposingTeam",
+    "home_or_away",
     "position",
     "situation",
     "icetime",
@@ -63,6 +65,8 @@ GAME_LOG_USECOLS = [
     "OnIce_A_goals",
     "OnIce_F_xGoals",
     "OnIce_A_xGoals",
+    "OffIce_F_xGoals",
+    "OffIce_A_xGoals",
     "OnIce_F_shotsOnGoal",
 ]
 
@@ -132,6 +136,101 @@ def _manifest_is_valid(manifest: dict, raw_dir: Path, seasons: list[int]) -> boo
     except (KeyError, OSError, PayloadError, TypeError, ValueError) as exc:
         LOGGER.info("Cached game-log manifest is not usable: %s", exc)
         return False
+
+
+def latest_game_date(
+    raw_dir: Path, manifest: dict, season: int
+) -> tuple[int, int]:
+    """Return (max YYYYMMDD game date, number of distinct games) in a cached zip."""
+    season = int(season)
+    entry = next(e for e in manifest["files"] if int(e["season"]) == season)
+    zip_path = Path(raw_dir) / entry["raw_path"]
+    with zipfile.ZipFile(zip_path) as archive:
+        with archive.open(entry["zip_member"]) as handle:
+            dates = pd.read_csv(handle, usecols=["gameDate", "gameId"])
+    dates["gameDate"] = pd.to_numeric(dates["gameDate"], errors="coerce")
+    dates = dates.dropna(subset=["gameDate"])
+    if dates.empty:
+        raise PayloadError(f"{zip_path.name}: no dated games found")
+    return int(dates["gameDate"].max()), int(dates["gameId"].nunique())
+
+
+def refresh_current_game_log(
+    raw_dir: Path,
+    season: int,
+    *,
+    url: str | None = None,
+    delay: float = 1.0,
+    timeout: float = 240.0,
+    session=None,
+) -> tuple[dict, bool]:
+    """Re-download one season's game-log ZIP (used by the incremental updater).
+
+    Returns ``(manifest, changed)``. Other cached seasons are left untouched.
+    """
+    raw_dir = Path(raw_dir)
+    season = int(season)
+    manifest_path = raw_dir / "manifest.json"
+    manifest = _read_manifest(manifest_path)
+    if manifest is None:
+        manifest = {
+            "schema_version": GAME_LOG_SCHEMA_VERSION,
+            "source_name": "MoneyPuck.com",
+            "source_url": LANDING_URL,
+            "seasons": [season],
+            "cutoff_mmdd": CUTOFF_MMDD,
+            "files": [],
+        }
+    entries = {int(e["season"]): e for e in manifest.get("files", []) if "season" in e}
+    previous = entries.get(season, {})
+    target_url = url or previous.get("url")
+    if not target_url:
+        raise ValueError(f"No cached game-log URL for season {season}")
+    downloader = PoliteDownloader(
+        delay=delay,
+        timeout=timeout,
+        session=session,
+        user_agent=GAME_LOG_USER_AGENT,
+    )
+    LOGGER.info("Checking MoneyPuck skater game log for season %s", season)
+    content, headers = downloader.get(target_url, expect="zip")
+    member = validate_payload(content, "zip")
+    new_sha = _sha256(content)
+    changed = new_sha != previous.get("sha256")
+    path = raw_dir / f"skaters_{season}.zip"
+    if changed:
+        _atomic_write(path, content)
+    entries[season] = {
+        "logical_name": f"skaters_{season}.zip",
+        "season": season,
+        "kind": "skater_game_logs",
+        "url": target_url,
+        "raw_path": f"skaters_{season}.zip",
+        "zip_member": member,
+        "bytes": len(content),
+        "sha256": new_sha,
+        "content_type": headers.get("content_type"),
+        "last_modified": headers.get("last_modified"),
+        "downloaded_at_utc": _utc_now() if changed else previous.get("downloaded_at_utc", _utc_now()),
+        "checked_at_utc": _utc_now(),
+    }
+    if changed or not manifest.get("files"):
+        manifest = {
+            **manifest,
+            "schema_version": GAME_LOG_SCHEMA_VERSION,
+            "source_name": "MoneyPuck.com",
+            "source_url": LANDING_URL,
+            "downloaded_at_utc": _utc_now(),
+            "seasons": sorted({int(s) for s in manifest.get("seasons", [])} | {season}),
+            "cutoff_mmdd": CUTOFF_MMDD,
+            "files": [entries[s] for s in sorted(entries)],
+        }
+        _atomic_write(
+            manifest_path, (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        )
+    else:
+        manifest = {**manifest, "files": [entries[s] for s in sorted(entries)]}
+    return manifest, bool(changed)
 
 
 def download_game_logs(
@@ -272,18 +371,22 @@ def build_cutoff_snapshot(
     season: int,
     *,
     cutoff_mmdd: int = CUTOFF_MMDD,
+    cutoff_date: int | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Aggregate one season's game log into a cutoff-date player snapshot.
 
     Returns ``(player_snapshot, team_games)``. Snapshot rows are one per skater
     with at least one game on/before the cutoff. ``team_games`` is one row per
-    team with its games played on/before the cutoff.
+    team with its games played on/before the cutoff. Pass ``cutoff_date``
+    (YYYYMMDD) to use an explicit rolling cutoff; otherwise ``cutoff_mmdd`` is
+    applied to the season.
     """
     season = int(season)
     entry = next(
         e for e in manifest["files"] if int(e["season"]) == season
     )
-    cutoff_date = int(f"{season}{int(cutoff_mmdd):04d}")
+    if cutoff_date is None:
+        cutoff_date = int(f"{season}{int(cutoff_mmdd):04d}")
     zip_path = Path(raw_dir) / entry["raw_path"]
     all_rows, pp_rows = read_game_log_season(
         zip_path, entry["zip_member"], cutoff_date=cutoff_date

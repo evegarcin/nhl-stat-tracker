@@ -13,6 +13,7 @@
     breakouts: null,
     teams: null,
     goalies: null,
+    teamAnalysis: null,
     data: null,
     modelsRendered: false,
     playerSearchSeed: "",
@@ -38,6 +39,10 @@
     breakouts: {
       title: "Breakouts & rookies",
       subtitle: "Year-over-year risers, drivers, and rookie-season comparisons",
+    },
+    teamanalysis: {
+      title: "Team analysis",
+      subtitle: "Playoff odds, injury/IR impact, and load-bearing players",
     },
     teams: {
       title: "Teams",
@@ -112,6 +117,29 @@
     if (n > 0) return "pos";
     if (n < 0) return "neg";
     return "muted";
+  }
+
+  function injuryBadge(group, status) {
+    const label = group || status || "";
+    if (!label) return "";
+    const tone = label === "IR" ? "red" : label === "Out" ? "amber" : label === "Day-To-Day" || label === "Doubtful" ? "amber" : "outline";
+    const text = label === "IR" ? "IR" : label === "Day-To-Day" ? "DTD" : label;
+    return ` ${badge(text, tone)}`;
+  }
+
+  function fmtDeltaPct(value, digits = 1) {
+    if (!isNum(value)) return "—";
+    let n = Number(value) * 100;
+    if (Math.abs(n) < 0.05) n = 0;
+    return `${n > 0 ? "+" : ""}${n.toFixed(digits)} pp`;
+  }
+
+  function effectiveRos(row) {
+    return isNum(row.injury_adjusted_ros_points) ? Number(row.injury_adjusted_ros_points) : Number(row.projected_ros_points);
+  }
+
+  function effectiveFinal(row) {
+    return isNum(row.injury_adjusted_final_points) ? Number(row.injury_adjusted_final_points) : Number(row.projected_final_points);
   }
 
   function fmtP(value) {
@@ -203,6 +231,12 @@
       } catch (_err) { /* ignore */ }
       throw new Error(message);
     }
+    return response.json();
+  }
+
+  async function apiPost(path) {
+    const response = await fetch(path, { method: "POST", headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`Request failed (${response.status})`);
     return response.json();
   }
 
@@ -369,21 +403,31 @@
       return `<option value="${s.season}"${selected}>${esc(s.season_label)}${tag}</option>`;
     }).join("");
 
+    const injuryList = data.injuries || [];
+    const firstInjury = injuryList[0] || null;
+    const injuryNote = firstInjury ? `
+      <div class="context-note warn" style="margin-bottom:14px">
+        <span class="note-icon">!</span>
+        <span><strong>${esc(firstInjury.status || firstInjury.status_group || "Injury")}</strong>${firstInjury.short_comment ? ` — ${esc(firstInjury.short_comment)}` : ""} · availability ${fmtPct(firstInjury.availability_factor, 0)}${projection && isNum(projection.injury_adjusted_ros_points) ? ` · injury-adjusted ROS ${fmt(projection.injury_adjusted_ros_points, 1)} pts (raw ${fmt(projection.projected_ros_points, 1)})` : ""}</span>
+      </div>` : "";
+    const injAvail = projection && isNum(projection.availability_factor) ? Number(projection.availability_factor) : 1;
+    const projRos = projection ? (isNum(projection.injury_adjusted_ros_points) ? projection.injury_adjusted_ros_points : projection.projected_ros_points) : null;
+    const projFinal = projection ? (isNum(projection.injury_adjusted_final_points) ? projection.injury_adjusted_final_points : projection.projected_final_points) : null;
     const projectionHtml = projection ? `
       <div class="detail-section">
-        <h4>Current-season projection · ${esc(projection.season_label)}</h4>
+        <h4>Current-season projection · ${esc(projection.season_label)}${injAvail < 1 ? " · injury-adjusted" : ""}</h4>
         <div class="card card-pad">
           <div class="stat-grid">
             <div class="stat-box"><div class="s-label">To date</div><div class="s-value">${esc(projection.points_to_date)} pts / ${esc(projection.games_played_to_date)} GP</div></div>
             <div class="stat-box"><div class="s-label">Current PPG</div><div class="s-value">${fmt(projection.current_ppg, 3)}</div></div>
-            <div class="stat-box"><div class="s-label">ROS points</div><div class="s-value">${fmt(projection.projected_ros_points, 1)}</div></div>
-            <div class="stat-box"><div class="s-label">Projected final</div><div class="s-value">${fmt(projection.projected_final_points, 1)}</div></div>
+            <div class="stat-box"><div class="s-label">${injAvail < 1 ? "Adjusted ROS pts" : "ROS points"}</div><div class="s-value">${fmt(projRos, 1)}</div></div>
+            <div class="stat-box"><div class="s-label">${injAvail < 1 ? "Adjusted final" : "Projected final"}</div><div class="s-value">${fmt(projFinal, 1)}</div></div>
             <div class="stat-box"><div class="s-label">80% ROS interval</div><div class="s-value">${fmt(projection.pi80_low_ros_points, 1)} – ${fmt(projection.pi80_high_ros_points, 1)}</div></div>
             <div class="stat-box"><div class="s-label">95% ROS interval</div><div class="s-value">${fmt(projection.pi95_low_ros_points, 1)} – ${fmt(projection.pi95_high_ros_points, 1)}</div></div>
           </div>
           <div class="context-note" style="margin-top:12px">
             <span class="note-icon">i</span>
-            <span>Cohort <strong>${esc(projection.cohort)}</strong> · PP TOI/GP ${fmt(projection.current_pp_toi_pg, 2)} · on-ice xG% ${fmtPct(projection.current_on_ice_xg_pct)} · prior PPG ${fmt(projection.prior_ppg, 3)}. Projection is cutoff-validated and frozen at each team's current games played.</span>
+            <span>Cohort <strong>${esc(projection.cohort)}</strong> · PP TOI/GP ${fmt(projection.current_pp_toi_pg, 2)} · on-ice xG% ${fmtPct(projection.current_on_ice_xg_pct)} · prior PPG ${fmt(projection.prior_ppg, 3)}.${injAvail < 1 ? " Injury-adjusted ROS = model rate × remaining team games × availability." : " Projection is cutoff-validated and frozen at each team's current games played."}</span>
           </div>
         </div>
       </div>` : "";
@@ -451,6 +495,7 @@
         <div class="detail-kv"><div class="k">Span</div><div class="v">${esc(career.first_season.slice(0, 4))}–${esc(career.last_season.slice(0, 4))}</div></div>
       </div>
 
+      ${injuryNote}
       ${projectionHtml}
 
       <div class="detail-section">
@@ -656,6 +701,66 @@
       { name: "Corsi%", color: "#1f4e8c", points: history.map((h) => ({ label: h.season_label, value: h.corsi_pct })) },
     ], { height: 190, tickFormat: (v) => `${(v * 100).toFixed(0)}%`, ariaLabel: `${team} xG% and Corsi% history` });
 
+    const playoff = data.playoff || null;
+    const injuries = data.injuries || [];
+    const impactPlayers = data.impact_players || [];
+    const asOf = playoff && playoff.as_of_date
+      ? String(playoff.as_of_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3")
+      : "";
+    const playoffHtml = playoff ? `
+      <div class="detail-section">
+        <h4>${esc(playoff.season_label || "Current")} playoff outlook${asOf ? ` · as of ${esc(asOf)}` : ""}</h4>
+        <div class="detail-grid">
+          <div class="detail-kv"><div class="k">Playoff odds</div><div class="v">${fmtPct(playoff.playoff_odds, 1)}</div></div>
+          <div class="detail-kv"><div class="k">If healthy</div><div class="v">${fmtPct(playoff.playoff_odds_healthy, 1)}</div></div>
+          <div class="detail-kv"><div class="k">Injury impact</div><div class="v ${signClass(playoff.injury_odds_impact)}">${fmtDeltaPct(playoff.injury_odds_impact, 1)}</div></div>
+          <div class="detail-kv"><div class="k">Projected points</div><div class="v">${fmt(playoff.projected_points, 1)}</div></div>
+          <div class="detail-kv"><div class="k">Standings points</div><div class="v">${fmtInt(playoff.points)}</div></div>
+          <div class="detail-kv"><div class="k">5v5 xG%</div><div class="v">${fmtPct(playoff.team_xg_pct, 1)}</div></div>
+          <div class="detail-kv"><div class="k">Top scorer</div><div class="v">${esc(playoff.top_scorer || "—")}</div></div>
+          <div class="detail-kv"><div class="k">Load-bearing</div><div class="v">${esc(playoff.load_bearing_player || "—")}</div></div>
+        </div>
+      </div>` : "";
+    const injuryHtml = injuries.length ? `
+      <div class="detail-section">
+        <h4>Injuries &amp; IR · ${fmtInt(injuries.length)} listed</h4>
+        <div class="detail-card">
+          <div class="table-wrap">
+            <table class="data compact">
+              <thead><tr><th>Player</th><th>Status</th><th>Group</th><th>Updated</th></tr></thead>
+              <tbody>${injuries.map((inj) => `
+                <tr>
+                  <td>${inj.player_id ? `<button class="player-link" data-player-id="${inj.player_id}">${esc(inj.player_name)}</button>` : esc(inj.player_name)}</td>
+                  <td>${esc(inj.status || "—")}</td>
+                  <td>${injuryBadge(inj.status_group, inj.status)}</td>
+                  <td class="small muted">${inj.injury_date ? esc(String(inj.injury_date).slice(0, 10)) : "—"}</td>
+                </tr>`).join("")}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>` : "";
+    const impactHtml = impactPlayers.length ? `
+      <div class="detail-section">
+        <h4>Load-bearing skaters</h4>
+        <div class="detail-card">
+          <div class="table-wrap">
+            <table class="data compact">
+              <thead><tr><th>Player</th><th class="right">TOI/GP</th><th class="right">xG swing</th><th class="right">Est. pts swing</th><th class="right">Odds delta</th><th>Status</th><th>Label</th></tr></thead>
+              <tbody>${impactPlayers.map((pl) => `
+                <tr class="clickable" data-player-id="${pl.player_id}">
+                  <td><button class="player-link" data-player-id="${pl.player_id}">${esc(pl.player_name)}</button></td>
+                  <td class="right">${fmt(pl.toi5v5_per_game, 1)}</td>
+                  <td class="right">${fmtSigned(pl.xg_swing_per_game, 2)}</td>
+                  <td class="right ${signClass(pl.est_points_swing)}">${fmtSigned(pl.est_points_swing, 1)}</td>
+                  <td class="right ${signClass(pl.playoff_odds_delta)}">${fmtDeltaPct(pl.playoff_odds_delta, 1)}</td>
+                  <td>${injuryBadge(pl.injury_group, pl.injury_status) || `<span class="faint">—</span>`}</td>
+                  <td>${esc(pl.load_bearing_label || "—")}</td>
+                </tr>`).join("")}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>` : "";
+
     openDrawer(
       `${seasonLabel}${selected.is_season_complete === 0 ? " · in progress" : ""}`,
       `${team} · ${seasonLabel}`,
@@ -684,6 +789,10 @@
         <div class="detail-kv"><div class="k">PP goals for</div><div class="v">${fmtInt(selected.power_play_goals_for)}</div></div>
         <div class="detail-kv"><div class="k">PK goals against</div><div class="v">${fmtInt(selected.penalty_kill_goals_against)}</div></div>
       </div>
+
+      ${playoffHtml}
+      ${injuryHtml}
+      ${impactHtml}
 
       <div class="detail-section">
         <h4>Underlying profile history</h4>
@@ -784,13 +893,13 @@
     const currentRows = topCurrent.map((p, idx) => `
       <tr class="clickable" data-player-id="${p.player_id}">
         <td class="faint">${idx + 1}</td>
-        <td><button class="player-link" data-player-id="${p.player_id}">${esc(p.player_name)}</button></td>
+        <td><button class="player-link" data-player-id="${p.player_id}">${esc(p.player_name)}</button>${injuryBadge(p.injury_group, p.injury_status)}</td>
         <td>${teamChip(p.team, true)}</td>
         <td>${esc(p.position)}</td>
         <td class="right">${fmtInt(p.games_played_to_date)}</td>
         <td class="right">${fmtInt(p.points_to_date)}</td>
-        <td class="right strong">${fmt(p.projected_ros_points, 1)}</td>
-        <td class="right">${fmt(p.projected_final_points, 1)}</td>
+        <td class="right strong">${fmt(effectiveRos(p), 1)}</td>
+        <td class="right">${fmt(effectiveFinal(p), 1)}</td>
       </tr>`).join("");
 
     const prospectRows = topProspects.map((p, idx) => `
@@ -1018,19 +1127,19 @@
     if (!container) return;
     container.innerHTML = loadingHtml("Loading projections…");
     try {
-      const data = await api("/api/current", { sort: "projected_ros_points", order: "desc", page: 1, page_size: 6 });
+      const data = await api("/api/current", { sort: "injury_adjusted_ros_points", order: "desc", page: 1, page_size: 6 });
       state.current.overviewData = data;
       const rows = data.rows.map((r, idx) => `
         <tr class="clickable" data-player-id="${r.player_id}">
           <td class="faint">${idx + 1}</td>
-          <td><button class="player-link" data-player-id="${r.player_id}">${esc(r.player_name)}</button></td>
+          <td><button class="player-link" data-player-id="${r.player_id}">${esc(r.player_name)}</button>${injuryBadge(r.injury_group, r.injury_status)}</td>
           <td>${teamChip(r.team, true)}</td>
           <td>${esc(r.position)}</td>
           <td class="right">${fmtInt(r.games_played_to_date)}</td>
           <td class="right">${fmtInt(r.points_to_date)}</td>
           <td class="right">${fmt(r.current_ppg, 3)}</td>
-          <td class="right strong">${fmt(r.projected_ros_points, 1)}</td>
-          <td class="right">${fmt(r.projected_final_points, 1)}</td>
+          <td class="right strong">${fmt(effectiveRos(r), 1)}</td>
+          <td class="right">${fmt(effectiveFinal(r), 1)}</td>
         </tr>`).join("");
       container.innerHTML = `
         <div class="table-wrap">
@@ -1071,7 +1180,7 @@
     const html = `
       <div class="context-note" style="margin-bottom:14px">
         <span class="note-icon">i</span>
-        <span><strong>${esc(snapshot.season_label || "")} snapshot</strong> · ${fmtInt(snapshot.n)} skater projections frozen at each team's current games played${isNum(snapshot.min_team_gp) ? ` (${snapshot.min_team_gp}–${snapshot.max_team_gp} team GP)` : ""}. Projected ROS points use the returner/rookie models with conformal 80% and 95% intervals; <strong>pace change</strong> is projected ROS points per team game minus current PPG.</span>
+        <span><strong>${esc(snapshot.season_label || "")} snapshot</strong> · ${fmtInt(snapshot.n)} skater projections frozen at each team's current games played${isNum(snapshot.min_team_gp) ? ` (${snapshot.min_team_gp}–${snapshot.max_team_gp} team GP)` : ""}. Projected ROS points use the returner/rookie models with conformal intervals; <strong>IR/Out</strong> skaters are flagged and injury-adjusted projections are shown. <strong>Pace change</strong> is projected ROS points per team game minus current PPG.</span>
       </div>`;
     const info = $("#current-info");
     if (info && info.dataset.signature !== html) {
@@ -1087,7 +1196,7 @@
     const rows = data.rows.map((r, idx) => `
       <tr class="clickable" data-player-id="${r.player_id}">
         <td class="faint">${start + idx}</td>
-        <td><button class="player-link" data-player-id="${r.player_id}">${esc(r.player_name)}</button></td>
+        <td><button class="player-link" data-player-id="${r.player_id}">${esc(r.player_name)}</button>${injuryBadge(r.injury_group, r.injury_status)}</td>
         <td>${teamChip(r.team, true)}</td>
         <td>${esc(r.position)}</td>
         <td class="right">${esc(r.age)}</td>
@@ -1097,8 +1206,8 @@
         <td class="right strong">${fmt(r.current_ppg, 3)}</td>
         <td class="right">${fmt(r.prior_ppg, 3)}</td>
         <td class="right ${signClass(r.pace_change)}">${fmtSigned(r.pace_change, 3)}</td>
-        <td class="right strong">${fmt(r.projected_ros_points, 1)}</td>
-        <td class="right strong">${fmt(r.projected_final_points, 1)}</td>
+        <td class="right strong">${fmt(effectiveRos(r), 1)}</td>
+        <td class="right strong">${fmt(effectiveFinal(r), 1)}</td>
         <td class="right nowrap">${fmt(r.pi80_low_ros_points, 1)} – ${fmt(r.pi80_high_ros_points, 1)}</td>
       </tr>`).join("");
 
@@ -2554,6 +2663,368 @@
     });
   }
 
+  // ---------- Team analysis / playoff race ----------
+  function initTeamAnalysisShell() {
+    const tab = state.teamAnalysis.tab || "overview";
+    $("#teamanalysis-root").innerHTML = `
+      <div class="view-tabs" id="teamanalysis-tabs">
+        <button type="button" data-ta-tab="overview" class="${tab === "overview" ? "active" : ""}">Overview</button>
+        <button type="button" data-ta-tab="playoffs" class="${tab === "playoffs" ? "active" : ""}">Playoff odds</button>
+        <button type="button" data-ta-tab="load" class="${tab === "load" ? "active" : ""}">Load-bearing players</button>
+      </div>
+
+      <div class="tab-panel" id="ta-panel-overview" ${tab === "overview" ? "" : "hidden"}>
+        <div id="ta-overview-content">${loadingHtml("Loading team analysis…")}</div>
+      </div>
+
+      <div class="tab-panel" id="ta-panel-playoffs" ${tab === "playoffs" ? "" : "hidden"}>
+        <div class="toolbar">
+          <div class="field">
+            <label for="ta-conf">Conference</label>
+            <select id="ta-conf"><option value="">All conferences</option><option value="E">Eastern</option><option value="W">Western</option></select>
+          </div>
+          <div class="field grow">
+            <label for="ta-q">Search team</label>
+            <input id="ta-q" type="search" placeholder="Team or city…" autocomplete="off">
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head bordered">
+            <div>
+              <div class="card-title">Playoff odds</div>
+              <div class="card-sub" id="ta-playoff-sub"></div>
+            </div>
+            <button class="btn btn-sm" type="button" id="ta-playoff-refresh">Refresh</button>
+          </div>
+          <div id="ta-playoff-table">${loadingHtml("Loading playoff odds…")}</div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="ta-panel-load" ${tab === "load" ? "" : "hidden"}>
+        <div class="context-note" style="margin-bottom:14px">
+          <span class="note-icon">i</span>
+          <span><strong>Load-bearing</strong> compares team performance with a player on the ice vs. off it (5-on-5 xG), then simulates the team's playoff odds with and without them. A high positive swing means the team misses them; near zero means they are mostly replaceable in this model.</span>
+        </div>
+        <div class="toolbar">
+          <div class="field">
+            <label for="ta-team">Team</label>
+            <select id="ta-team" data-placeholder="All teams"><option value="">All teams</option></select>
+          </div>
+          <div class="field grow">
+            <label for="ta-player-q">Search player</label>
+            <input id="ta-player-q" type="search" placeholder="Name…" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="ta-label">Impact label</label>
+            <select id="ta-label" data-placeholder="All labels"><option value="">All labels</option></select>
+          </div>
+          <label class="check-field"><input id="ta-injured" type="checkbox"> Injury/IR only</label>
+          <div class="field" style="min-width:90px">
+            <label for="ta-size">Rows</label>
+            <select id="ta-size"><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
+          </div>
+          <button class="btn btn-ghost" type="button" id="ta-reset">Reset</button>
+        </div>
+        <div class="card">
+          <div id="ta-load-table">${loadingHtml("Loading player impact…")}</div>
+          <div class="table-footer" id="ta-load-footer"></div>
+        </div>
+      </div>
+    `;
+
+    $$("#teamanalysis-tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => setTeamAnalysisTab(btn.dataset.taTab));
+    });
+    const conf = $("#ta-conf");
+    const q = $("#ta-q");
+    const pstate = state.teamAnalysis.playoffQuery;
+    conf.value = pstate.conference || "";
+    q.value = pstate.q || "";
+    conf.addEventListener("change", () => { pstate.conference = conf.value; pstate.page = 1; renderPlayoffTable(state.teamAnalysis.playoffData); });
+    q.addEventListener("input", debounce(() => { pstate.q = q.value.trim(); renderPlayoffTable(state.teamAnalysis.playoffData); }, 180));
+    $("#ta-playoff-refresh").addEventListener("click", () => { state.teamAnalysis.playoffData = null; setTeamAnalysisTab("playoffs"); });
+
+    const iq = state.teamAnalysis.impactQuery;
+    const playerQ = $("#ta-player-q");
+    playerQ.value = iq.q || "";
+    playerQ.addEventListener("input", debounce(() => { iq.q = playerQ.value.trim(); iq.page = 1; fetchTeamImpact(); }, 250));
+    $("#ta-team").addEventListener("change", (e) => { iq.team = e.target.value; iq.page = 1; fetchTeamImpact(); });
+    $("#ta-label").addEventListener("change", (e) => { iq.label = e.target.value; iq.page = 1; fetchTeamImpact(); });
+    $("#ta-injured").checked = Boolean(iq.injured);
+    $("#ta-injured").addEventListener("change", (e) => { iq.injured = e.target.checked ? "1" : ""; iq.page = 1; fetchTeamImpact(); });
+    $("#ta-size").value = String(iq.page_size || 25);
+    $("#ta-size").addEventListener("change", (e) => { iq.page_size = parseInt(e.target.value, 10) || 25; iq.page = 1; fetchTeamImpact(); });
+    $("#ta-reset").addEventListener("click", () => {
+      Object.assign(iq, { q: "", team: "", label: "", injured: "", page: 1, page_size: 25, sort: "est_points_swing", order: "desc" });
+      playerQ.value = "";
+      $("#ta-team").value = "";
+      $("#ta-label").value = "";
+      $("#ta-injured").checked = false;
+      $("#ta-size").value = "25";
+      fetchTeamImpact();
+    });
+  }
+
+  function setTeamAnalysisTab(tab) {
+    state.teamAnalysis.tab = tab;
+    $$("#teamanalysis-tabs button").forEach((btn) => btn.classList.toggle("active", btn.dataset.taTab === tab));
+    $("#ta-panel-overview").hidden = tab !== "overview";
+    $("#ta-panel-playoffs").hidden = tab !== "playoffs";
+    $("#ta-panel-load").hidden = tab !== "load";
+    refreshTeamAnalysisTab();
+  }
+
+  async function refreshTeamAnalysisTab() {
+    const tab = state.teamAnalysis.tab || "overview";
+    if (tab === "overview") await fetchTeamOverview();
+    else if (tab === "playoffs") await fetchPlayoffOdds();
+    else await fetchTeamImpact();
+  }
+
+  async function fetchPlayoffData() {
+    if (state.teamAnalysis.playoffData) return state.teamAnalysis.playoffData;
+    const data = await api("/api/playoffs");
+    state.teamAnalysis.playoffData = data;
+    return data;
+  }
+
+  async function fetchTeamOverview() {
+    const c = $("#ta-overview-content");
+    if (!c) return;
+    c.innerHTML = loadingHtml("Loading team analysis…");
+    try {
+      const data = await fetchPlayoffData();
+      renderTeamOverview(c, data);
+    } catch (err) {
+      c.innerHTML = errorHtml(err.message);
+    }
+  }
+
+  function renderTeamOverview(container, data) {
+    const rows = data.rows || [];
+    const summary = data.summary || {};
+    const asOf = summary.as_of_date ? String(summary.as_of_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3") : (state.meta.team_analysis && state.meta.team_analysis.as_of_date ? String(state.meta.team_analysis.as_of_date) : "latest");
+    const favorites = rows.filter((r) => Number(r.playoff_odds) >= 0.5).length;
+    const bubble = rows.filter((r) => Number(r.playoff_odds) > 0.1 && Number(r.playoff_odds) < 0.9).length;
+    const irCount = summary.ir_count ?? 0;
+    const injuryCount = summary.injuries ?? data.injury_count ?? 0;
+    const topRows = rows.slice(0, 8).map((r, idx) => `
+      <tr class="clickable" data-team-code="${esc(r.team)}">
+        <td class="faint">${idx + 1}</td>
+        <td><span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span></td>
+        <td>${esc(r.conference || "")}</td>
+        <td class="right">${fmtInt(r.points)}</td>
+        <td class="right">${fmtInt(r.games_played)}</td>
+        <td class="right">${fmtPct(r.team_xg_pct, 1)}</td>
+        <td class="right strong">${fmtPct(r.playoff_odds, 1)}</td>
+        <td class="right ${signClass(r.injury_odds_impact)}">${fmtDeltaPct(r.injury_odds_impact, 1)}</td>
+      </tr>`).join("");
+    const impact = data.top_impact || [];
+    const impactRows = impact.slice(0, 8).map((pl, idx) => `
+      <div class="mini-row">
+        <span class="rank-num">${idx + 1}</span>
+        <div class="mini-main">
+          <button class="mini-name" data-player-id="${pl.player_id}">${esc(pl.player_name)}</button>${injuryBadge(pl.injury_group, pl.injury_status)}
+          <div class="mini-sub">${esc(pl.team)} · ${esc(pl.position || "")} · ${esc(pl.load_bearing_label || "")}</div>
+        </div>
+        <div class="mini-stat"><strong class="${signClass(pl.est_points_swing)}">${fmtSigned(pl.est_points_swing, 1)} pts</strong><span>${isNum(pl.playoff_odds_delta) ? `${fmtDeltaPct(pl.playoff_odds_delta, 1)} odds` : "team swing"}</span></div>
+      </div>`).join("");
+
+    const biggestInjury = [...rows].sort((a, b) => Number(b.injury_odds_impact || 0) - Number(a.injury_odds_impact || 0))[0];
+    container.innerHTML = `
+      <div class="context-note" style="margin-bottom:14px">
+        <span class="note-icon">i</span>
+        <span><strong>Playoff projection through ${esc(asOf)}.</strong> Team strength blends standings points percentage with 5-on-5 xG share; remaining games are simulated 4,000 times. Current injuries and IR designations are included from ESPN.</span>
+      </div>
+      <div class="overview-stats four">
+        <div class="overview-stat"><span>Teams</span><strong>${fmtInt(rows.length)}</strong><small>${fmtInt(favorites)} with 50%+ playoff odds</small></div>
+        <div class="overview-stat"><span>Bubble teams</span><strong>${fmtInt(bubble)}</strong><small>between 10% and 90% odds</small></div>
+        <div class="overview-stat"><span>Injuries listed</span><strong>${fmtInt(injuryCount)}</strong><small>${fmtInt(irCount)} on IR</small></div>
+        <div class="overview-stat"><span>Biggest injury impact</span><strong>${biggestInjury ? esc(biggestInjury.team) : "—"}</strong><small>${biggestInjury ? fmtDeltaPct(biggestInjury.injury_odds_impact, 1) : ""} vs healthy</small></div>
+      </div>
+
+      <div class="overview-grid">
+        <div class="card">
+          <div class="card-head bordered">
+            <div><div class="card-title">Playoff odds leaders</div><div class="card-sub">Top 8 teams by simulated playoff probability</div></div>
+            <button class="btn btn-sm" type="button" data-ta-open="playoffs">Full table</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data compact">
+              <thead><tr><th>#</th><th>Team</th><th>Conf</th><th class="right">Pts</th><th class="right">GP</th><th class="right">xG%</th><th class="right">Playoff odds</th><th class="right">Injury impact</th></tr></thead>
+              <tbody>${topRows || `<tr><td colspan="8"><div class="empty-state">No team analysis yet.</div></td></tr>`}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head bordered">
+            <div><div class="card-title">Most load-bearing skaters</div><div class="card-sub">Biggest estimated team swing if removed</div></div>
+            <button class="btn btn-sm" type="button" data-ta-open="load">All players</button>
+          </div>
+          <div class="mini-list">${impactRows || `<div class="empty-state">No player impact rows yet.</div>`}</div>
+        </div>
+      </div>
+
+      <div class="overview-check">
+        <div class="overview-check-copy">
+          <div class="card-title">Injuries, IR, and availability</div>
+          <p>Current odds already remove IR/Out skaters (Day-To-Day is 50% available). Adjusted player projections show current points plus available rest-of-season points; the healthy column shows how much is missing.</p>
+        </div>
+        <div class="check-metrics">
+          <div><span>On IR</span><strong>${fmtInt(irCount)}</strong></div>
+          <div><span>All injuries</span><strong>${fmtInt(injuryCount)}</strong></div>
+          <div><span>As of</span><strong>${esc(asOf)}</strong></div>
+        </div>
+        <button class="btn btn-sm" type="button" data-ta-open="load">Load-bearing players</button>
+      </div>`;
+    $$("#ta-overview-content [data-ta-open]").forEach((btn) => {
+      btn.addEventListener("click", () => setTeamAnalysisTab(btn.dataset.taOpen));
+    });
+  }
+
+  async function fetchPlayoffOdds() {
+    const container = $("#ta-playoff-table");
+    if (!container) return;
+    try {
+      container.innerHTML = loadingHtml("Loading playoff odds…");
+      const data = await fetchPlayoffData();
+      renderPlayoffTable(data);
+    } catch (err) {
+      container.innerHTML = errorHtml(err.message);
+    }
+  }
+
+  function renderPlayoffTable(data) {
+    const container = $("#ta-playoff-table");
+    if (!container || !data) return;
+    const pstate = state.teamAnalysis.playoffQuery;
+    const rows = (data.rows || []).filter((r) => {
+      if (pstate.conference && r.conference !== pstate.conference) return false;
+      if (pstate.q) {
+        const needle = pstate.q.toLowerCase();
+        return `${r.team || ""} ${r.team_name || ""}`.toLowerCase().includes(needle);
+      }
+      return true;
+    });
+    const sub = $("#ta-playoff-sub");
+    if (sub) {
+      const asOf = data.summary && data.summary.as_of_date ? String(data.summary.as_of_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3") : "latest";
+      sub.textContent = `${rows.length} teams · current injuries/IR included · as of ${asOf} · ${fmtInt(data.summary && data.summary.sims ? data.summary.sims : 0)} simulations`;
+    }
+    const columns = [
+      { key: "team", label: "Team", render: (r) => `<span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span>` },
+      { key: "conference", label: "Conf", render: (r) => esc(r.conference || "—") },
+      { key: "division", label: "Div", render: (r) => esc(r.division || "—") },
+      { key: "games_played", label: "GP", align: "right", render: (r) => fmtInt(r.games_played) },
+      { key: "points", label: "Pts", align: "right", render: (r) => fmtInt(r.points) },
+      { key: "point_pct", label: "Pts%", align: "right", render: (r) => fmtPct(r.point_pct, 3) },
+      { key: "team_xg_pct", label: "xG%", align: "right", render: (r) => fmtPct(r.team_xg_pct, 1) },
+      { key: "remaining_games", label: "Rem", align: "right", render: (r) => fmtInt(r.remaining_games) },
+      { key: "playoff_odds", label: "Playoff odds", align: "right", render: (r) => probCell(r.playoff_odds) },
+      { key: "playoff_odds_healthy", label: "If healthy", align: "right", render: (r) => fmtPct(r.playoff_odds_healthy, 1) },
+      { key: "injury_odds_impact", label: "Injury impact", align: "right", render: (r) => `<span class="${signClass(r.injury_odds_impact)}">${fmtDeltaPct(r.injury_odds_impact, 1)}</span>` },
+      { key: "top_scorer", label: "Top scorer", render: (r) => esc(r.top_scorer || "—") },
+      { key: "load_bearing_player", label: "Load-bearing", render: (r) => esc(r.load_bearing_player || "—") },
+    ];
+    container.innerHTML = clientTable(rows, columns, pstate.sort, {
+      rowClass: () => "clickable",
+      rowAttrs: (r) => `data-team-code="${esc(r.team)}"`,
+      emptyText: "No teams match these filters.",
+    });
+    $$("#ta-playoff-table th[data-csort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.csort;
+        if (pstate.sort.key === key) pstate.sort.order = pstate.sort.order === "asc" ? "desc" : "asc";
+        else { pstate.sort.key = key; pstate.sort.order = defaultOrderFor(key); }
+        renderPlayoffTable(data);
+      });
+    });
+  }
+
+  async function fetchTeamImpact() {
+    const container = $("#ta-load-table");
+    if (!container) return;
+    const q = state.teamAnalysis.impactQuery;
+    container.innerHTML = loadingHtml("Loading player impact…");
+    try {
+      const data = await api("/api/team-analysis/players", q);
+      state.teamAnalysis.impactData = data;
+      setSelectOptions($("#ta-team"), data.filters.teams, q.team);
+      setSelectOptions($("#ta-label"), data.filters.labels, q.label);
+      renderTeamImpactTable(data);
+    } catch (err) {
+      container.innerHTML = errorHtml(err.message);
+    }
+  }
+
+  function renderTeamImpactTable(data) {
+    const q = state.teamAnalysis.impactQuery;
+    const start = data.total ? (data.page - 1) * data.page_size + 1 : 0;
+    const end = Math.min(data.total, data.page * data.page_size);
+    const labelTone = (label) => (label === "Load-bearing" ? "red" : label === "Important" ? "amber" : label === "Depth" ? "blue" : "outline");
+    const rows = data.rows.map((r, idx) => `
+      <tr class="clickable" data-player-id="${r.player_id}">
+        <td class="faint">${start + idx}</td>
+        <td><button class="player-link" data-player-id="${r.player_id}">${esc(r.player_name)}</button></td>
+        <td>${teamChip(r.team, true)}</td>
+        <td>${esc(r.position || "—")}</td>
+        <td class="right">${fmtInt(r.games_played)}</td>
+        <td class="right">${fmt(r.toi5v5_per_game, 1)}</td>
+        <td class="right">${fmtSigned(r.xg_swing_per_game, 2)}</td>
+        <td class="right strong ${signClass(r.est_points_swing)}">${fmtSigned(r.est_points_swing, 1)}</td>
+        <td class="right">${fmtPct(r.points_share, 1)}</td>
+        <td class="right ${signClass(r.playoff_odds_delta)}">${fmtDeltaPct(r.playoff_odds_delta, 1)}</td>
+        <td>${injuryBadge(r.injury_group, r.injury_status) || `<span class="faint">Healthy</span>`}</td>
+        <td>${badge(r.load_bearing_label || "—", labelTone(r.load_bearing_label))}</td>
+      </tr>`).join("");
+    const headers = `
+      <th>#</th>
+      ${sortableTh("Player", "player_name", q.sort, q.order)}
+      ${sortableTh("Team", "team", q.sort, q.order)}
+      <th>Pos</th>
+      ${sortableTh("GP", "games_played", q.sort, q.order, "right")}
+      ${sortableTh("TOI/GP", "toi5v5_per_game", q.sort, q.order, "right")}
+      ${sortableTh("xG swing", "xg_swing_per_game", q.sort, q.order, "right")}
+      ${sortableTh("Est. pts swing", "est_points_swing", q.sort, q.order, "right")}
+      ${sortableTh("Points share", "points_share", q.sort, q.order, "right")}
+      ${sortableTh("Odds delta", "playoff_odds_delta", q.sort, q.order, "right")}
+      <th>Status</th><th>Label</th>`;
+    const container = $("#ta-load-table");
+    container.innerHTML = data.rows.length ? `
+      <div class="table-wrap">
+        <table class="data compact">
+          <thead><tr>${headers}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>` : `<div class="empty-state"><strong>No players match these filters</strong><span>Try a different team, label, or search.</span></div>`;
+    $$("#ta-load-table th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (q.sort === key) q.order = q.order === "asc" ? "desc" : "asc";
+        else { q.sort = key; q.order = defaultOrderFor(key); }
+        q.page = 1;
+        fetchTeamImpact();
+      });
+    });
+    const footer = $("#ta-load-footer");
+    footer.innerHTML = `
+      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} skaters</span>
+      <div class="pagination">
+        <button class="btn btn-sm" data-ta-page="${data.page - 2}" ${data.page <= 1 ? "disabled" : ""}>Previous</button>
+        <span>Page ${data.page} of ${data.pages}</span>
+        <button class="btn btn-sm" data-ta-page="${data.page}" ${data.page >= data.pages ? "disabled" : ""}>Next</button>
+      </div>`;
+    $$("#ta-load-footer [data-ta-page]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const page = parseInt(btn.dataset.taPage, 10) + 1;
+        if (page >= 1 && page <= data.pages) {
+          q.page = page;
+          fetchTeamImpact();
+        }
+      });
+    });
+  }
+
   // ---------- Models & validation ----------
   function metricCard(label, value, sub = "") {
     return `
@@ -3070,6 +3541,13 @@
         notes: "Fills bio fields (birth date, height, weight, nationality) for matched players.",
       },
       {
+        title: "NHL standings & injuries",
+        sub: "Official NHL API standings + ESPN public injury/IR feed",
+        url: "https://api-web.nhle.com/v1/standings/now",
+        manifest: manifests.nhl_context,
+        notes: "Used for playoff-odds simulation and injury/IR availability adjustments; refreshed by the background updater.",
+      },
+      {
         title: "NCAA D-I men's hockey",
         sub: "College Hockey News scoring archive · 2005-06 → 2025-26",
         url: source.ncaa_url || "https://www.collegehockeynews.com/stats/overall.php",
@@ -3112,6 +3590,9 @@
       draft_prospect_projections: "Prospect projections",
       ncaa_skater_seasons: "NCAA skater-seasons",
       combine_top10_results: "Combine top-10 rows",
+      team_playoff_odds: "Team playoff odds",
+      team_player_impact: "Load-bearing player rows",
+      team_injuries: "Injury / IR rows",
     };
     const tableCounts = Object.entries(countLabels).map(([key, label]) => `
       <div class="stat-box">
@@ -3486,6 +3967,20 @@
       return;
     }
 
+    if (view === "teamanalysis") {
+      if (!state.teamAnalysis) {
+        state.teamAnalysis = {
+          tab: "overview",
+          playoffData: null,
+          playoffQuery: { conference: "", q: "", sort: { key: "playoff_odds", order: "desc" } },
+          impactQuery: { q: "", team: "", label: "", injured: "", page: 1, page_size: 25, sort: "est_points_swing", order: "desc" },
+        };
+        initTeamAnalysisShell();
+      }
+      await refreshTeamAnalysisTab();
+      return;
+    }
+
     if (view === "models") {
       if (!state.meta) {
         $("#models-root").innerHTML = loadingHtml("Loading model validation…");
@@ -3525,7 +4020,10 @@
       const [meta, overview] = await Promise.all([api("/api/meta"), api("/api/overview")]);
       state.meta = meta;
       state.overview = overview;
-      $("#freshness-text").textContent = `Model ${fmtShortDate(meta.model && meta.model.built_at) || "loaded"}`;
+      const cutoff = meta.model && meta.model.current && meta.model.current.live_cutoff_date
+        ? String(meta.model.current.live_cutoff_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3")
+        : fmtShortDate(meta.model && meta.model.built_at);
+      $("#freshness-text").textContent = `Data ${cutoff || "loaded"}`;
       $("#side-model-built").textContent = fmtShortDate(meta.model && meta.model.built_at);
       $("#side-db-size").textContent = `${Object.keys(meta.counts || {}).length} tracked tables`;
     } catch (err) {
@@ -3591,7 +4089,91 @@
       }
     });
 
+    setupAutoUpdate();
     route();
+  }
+
+  function setupAutoUpdate() {
+    const button = $("#update-now");
+    if (!button) return;
+    const initial = {
+      model: state.meta && state.meta.model ? state.meta.model.built_at : null,
+      team: state.meta && state.meta.team_analysis ? state.meta.team_analysis.built_at_utc : null,
+    };
+    let polling = null;
+    const stopPolling = () => {
+      if (polling) {
+        clearInterval(polling);
+        polling = null;
+      }
+    };
+    const setBusy = (busy, label) => {
+      button.disabled = busy;
+      button.textContent = busy ? (label || "Updating…") : "Update data";
+    };
+    const pollStatus = (reloadWhenDone) => {
+      stopPolling();
+      polling = setInterval(async () => {
+        try {
+          const status = await api("/api/update/status");
+          if (status.running) {
+            setBusy(true, "Updating…");
+            return;
+          }
+          stopPolling();
+          setBusy(false);
+          if (status.state === "error" || status.error) {
+            toast(`Update failed: ${status.error || "unknown error"}`);
+            return;
+          }
+          if (reloadWhenDone) {
+            toast(status.last_result && status.last_result.status === "unchanged" ? "Already up to date" : "Data updated — reloading");
+            setTimeout(() => location.reload(), 700);
+          } else if (status.last_status === "error") {
+            toast(status.last_message || "Update failed");
+          }
+        } catch (_err) {
+          stopPolling();
+          setBusy(false);
+        }
+      }, 2500);
+    };
+    button.addEventListener("click", async () => {
+      setBusy(true, "Checking…");
+      try {
+        const status = await apiPost("/api/update");
+        if (status.running) {
+          setBusy(true, "Updating…");
+          pollStatus(true);
+        } else {
+          setBusy(false);
+        }
+      } catch (err) {
+        setBusy(false);
+        toast(`Update failed: ${err.message}`);
+      }
+    });
+    api("/api/update/status").then((status) => {
+      if (status.running) {
+        setBusy(true, "Updating…");
+        pollStatus(true);
+      }
+    }).catch(() => {});
+    setInterval(async () => {
+      try {
+        const meta = await api("/api/meta");
+        const nextModel = meta.model && meta.model.built_at;
+        const nextTeam = meta.team_analysis && meta.team_analysis.built_at_utc;
+        if ((initial.model && nextModel && nextModel !== initial.model) || (initial.team && nextTeam && nextTeam !== initial.team)) {
+          initial.model = nextModel;
+          initial.team = nextTeam;
+          if (!document.body.classList.contains("drawer-open") && !document.body.classList.contains("modal-open")) {
+            toast("New data available — refreshing");
+            setTimeout(() => location.reload(), 900);
+          }
+        }
+      } catch (_err) { /* local polling only */ }
+    }, 45000);
   }
 
   init();

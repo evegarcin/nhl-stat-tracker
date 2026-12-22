@@ -102,6 +102,43 @@ def test_prospect_endpoints(client):
     assert client.get("/api/prospects/99999").status_code == 404
 
 
+def test_team_analysis_endpoints(client):
+    playoffs = client.get("/api/playoffs").get_json()
+    assert len(playoffs["rows"]) == 32
+    assert sum(r["playoff_odds"] for r in playoffs["rows"]) == pytest.approx(16.0, abs=0.02)
+    assert playoffs["summary"]["teams"] == 32
+    assert playoffs["summary"]["sims"] > 0
+    assert playoffs["injury_count"] > 0
+    assert playoffs["top_impact"]
+
+    east = client.get("/api/playoffs?conference=E").get_json()
+    assert len(east["rows"]) == 16
+
+    impact = client.get("/api/team-analysis/players?page_size=5&label=Load-bearing").get_json()
+    assert impact["total"] > 0
+    assert len(impact["rows"]) <= 5
+    assert all(r["load_bearing_label"] == "Load-bearing" for r in impact["rows"])
+    assert impact["filters"]["teams"]
+    assert impact["filters"]["labels"]
+
+    team = client.get("/api/teams/COL").get_json()
+    assert team["playoff"] is not None
+    assert "playoff_odds" in team["playoff"]
+    assert isinstance(team["injuries"], list)
+    assert team["impact_players"]
+
+    player = client.get("/api/players/8478402").get_json()
+    assert "injuries" in player
+
+    current = client.get("/api/current?sort=injury_adjusted_ros_points&order=desc&page_size=3").get_json()
+    assert current["rows"]
+    assert "injury_adjusted_ros_points" in current["rows"][0]
+
+    status = client.get("/api/update/status").get_json()
+    assert "running" in status
+    assert "last_check_utc" in status
+
+
 def test_analysis_team_goalie_and_data_endpoints(client):
     breakouts = client.get("/api/breakouts").get_json()
     assert len(breakouts["breakouts"]) == 126

@@ -29,6 +29,7 @@ from .game_logs import (
     DEFAULT_MODEL_SEASONS,
     FULL_SEASON_GAMES,
     build_cutoff_snapshot,
+    latest_game_date,
 )
 from .model_utils import (
     conformal_quantile,
@@ -113,6 +114,7 @@ PREDICTION_COLUMNS = [
     "pi95_high_rate",
     "pi95_low_ros_points",
     "pi95_high_ros_points",
+    "cutoff_date_iso",
 ]
 
 
@@ -127,19 +129,47 @@ class CurrentModel:
     train_n: int
 
 
-def build_current_panel(db_path: Path, game_log_dir: Path, game_manifest: dict) -> pd.DataFrame:
-    """Create the player-season cutoff panel for 2021-22 through 2026-27."""
+def build_current_panel(
+    db_path: Path,
+    game_log_dir: Path,
+    game_manifest: dict,
+    *,
+    live_cutoff_date: int | None = None,
+) -> pd.DataFrame:
+    """Create the player-season cutoff panel for 2021-22 through 2026-27.
+
+    Historical seasons keep the Dec 21 cutoff for model training/validation.
+    The live season uses ``live_cutoff_date`` (defaults to the latest game date
+    in the cached game log) so projections advance with every game played.
+    """
     con = sqlite3.connect(db_path)
     try:
         analysis = pd.read_sql_query("SELECT * FROM player_season_analysis", con)
+        players = pd.read_sql_query(
+            "SELECT player_id, player_name, birth_year, position FROM players", con
+        )
+        draft = pd.read_sql_query(
+            "SELECT player_id, draft_year, round, overall_pick FROM draft_picks "
+            "WHERE player_id IS NOT NULL",
+            con,
+        )
     finally:
         con.close()
+    if live_cutoff_date is None:
+        live_cutoff_date, _ = latest_game_date(
+            game_log_dir, game_manifest, CURRENT_SEASON
+        )
 
     frames = []
     for season in DEFAULT_MODEL_SEASONS:
-        snapshot, _ = build_cutoff_snapshot(
-            game_log_dir, game_manifest, season, cutoff_mmdd=CUTOFF_MMDD
-        )
+        if season == CURRENT_SEASON:
+            snapshot, _ = build_cutoff_snapshot(
+                game_log_dir, game_manifest, season, cutoff_date=int(live_cutoff_date)
+            )
+        else:
+            snapshot, _ = build_cutoff_snapshot(
+                game_log_dir, game_manifest, season, cutoff_mmdd=CUTOFF_MMDD
+            )
         snapshot = snapshot.rename(columns={"playerId": "player_id"})
         current = analysis.loc[
             analysis["season"] == season,
@@ -186,6 +216,64 @@ def build_current_panel(db_path: Path, game_log_dir: Path, game_manifest: dict) 
         )
         x = snapshot.merge(current, on="player_id", how="left", validate="one_to_one")
         x = x.merge(prior, on="player_id", how="left", validate="many_to_one")
+        if season == CURRENT_SEASON:
+            # Newly debuted skaters may not be in the season-summary table yet.
+            bio = players.rename(
+                columns={
+                    "player_name": "bio_name",
+                    "position": "bio_position",
+                    "birth_year": "bio_birth_year",
+                }
+            )
+            x = x.merge(bio, on="player_id", how="left", validate="one_to_one")
+            pick = draft.rename(
+                columns={
+                    "overall_pick": "pick_overall",
+                    "round": "pick_round",
+                }
+            )
+            x = x.merge(pick, on="player_id", how="left", validate="many_to_one")
+            x["analysis_name"] = x["analysis_name"].fillna(x["bio_name"])
+            x["pos_current"] = x["pos_current"].fillna(x["bio_position"])
+            x["age"] = pd.to_numeric(x["age"], errors="coerce")
+            birth_age = season - pd.to_numeric(x["bio_birth_year"], errors="coerce")
+            x["age"] = x["age"].fillna(birth_age)
+            x["draft_overall_pick"] = x["draft_overall_pick"].fillna(x["pick_overall"])
+            x["draft_year"] = pd.to_numeric(x.get("draft_year"), errors="coerce")
+            x["pick_round"] = pd.to_numeric(x["pick_round"], errors="coerce")
+            missing_tier = x["draft_tier"].isna()
+            if missing_tier.any():
+                def _fallback_tier(row):
+                    if pd.isna(row["pick_overall"]):
+                        return "Undrafted"
+                    overall = int(row["pick_overall"])
+                    rnd = int(row["pick_round"]) if pd.notna(row["pick_round"]) else 1
+                    if overall <= 3:
+                        return "Top 3"
+                    if overall <= 10:
+                        return "Top 10"
+                    if rnd == 1:
+                        return "Rest of 1st"
+                    if rnd <= 3:
+                        return "2nd-3rd"
+                    if rnd <= 7:
+                        return "4th-7th"
+                    return "8th+"
+                x.loc[missing_tier, "draft_tier"] = x.loc[missing_tier].apply(_fallback_tier, axis=1)
+            missing_label = x["draft_label"].isna()
+            if missing_label.any():
+                labels = []
+                for row in x.loc[missing_label].itertuples(index=False):
+                    if pd.isna(row.pick_overall):
+                        labels.append("Undrafted")
+                    else:
+                        yr = int(row.draft_year) if pd.notna(getattr(row, "draft_year", np.nan)) else ""
+                        rnd = int(row.pick_round) if pd.notna(row.pick_round) else 1
+                        labels.append(f"{yr} R{rnd} #{int(row.pick_overall)}".strip())
+                x.loc[missing_label, "draft_label"] = labels
+            if x["age"].isna().any():
+                fallback_age = float(analysis["age_at_season_start"].median())
+                x["age"] = x["age"].fillna(fallback_age if np.isfinite(fallback_age) else 27.0)
         x["season"] = season
         x["season_label"] = season_label(season)
         x["gp"] = pd.to_numeric(x["games_played_to_date"], errors="coerce")
@@ -263,6 +351,8 @@ def build_current_panel(db_path: Path, game_log_dir: Path, game_manifest: dict) 
             "y",
             "actual_ros_points",
             "actual_final_points",
+            "cutoff_date",
+            "cutoff_date_iso",
         ]
         frames.append(x[keep])
     panel = pd.concat(frames, ignore_index=True)

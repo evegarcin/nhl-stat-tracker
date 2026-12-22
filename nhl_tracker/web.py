@@ -18,6 +18,7 @@ from flask import Flask, abort, g, jsonify, render_template, request, send_from_
 
 from . import __version__
 from .ncaa import _ncaa_name_keys, normalize_school_name
+from .update import UpdateManager
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 APP_NAME = "Puck Lab"
@@ -36,12 +37,18 @@ DATA_TABLES = [
     "draft_prospect_projections",
     "ncaa_skater_seasons",
     "combine_top10_results",
+    "team_playoff_odds",
+    "team_player_impact",
+    "team_injuries",
 ]
 REPORT_FILES = [
     ("reports/prediction_report.md", "Prediction report", "model"),
     ("reports/breakout_rookie_report.md", "Breakout & rookie report", "analysis"),
     ("reports/predictions/current_season_projections.csv", "Current-season projections CSV", "data"),
     ("reports/predictions/draft_prospect_projections.csv", "Draft prospect projections CSV", "data"),
+    ("reports/team_analysis_report.md", "Team analysis report", "analysis"),
+    ("reports/predictions/team_playoff_odds.csv", "Playoff odds CSV", "data"),
+    ("reports/predictions/team_player_impact.csv", "Load-bearing player impact CSV", "data"),
     ("reports/model_diagnostics/current_holdout_calibration.png", "Current-season calibration plot", "chart"),
     ("reports/model_diagnostics/prospect_probability_calibration.png", "Prospect probability calibration plot", "chart"),
     ("reports/model_diagnostics/prospect_career_ppg_holdout.png", "Prospect career-scoring holdout plot", "chart"),
@@ -307,6 +314,10 @@ def _meta_bundle(db: sqlite3.Connection, root: Path) -> dict:
             "combine_2026_source": meta.get("combine_2026_source", ""),
             "draft_source": meta.get("draft_source_name", "NHL.com official API"),
             "draft_url": meta.get("draft_source_url", ""),
+            "team_context_source": meta.get("team_context_source", "NHL.com official API standings + ESPN injuries"),
+            "team_analysis_built_at": meta.get("team_analysis_built_at_utc"),
+            "last_update_check": meta.get("last_update_check_utc"),
+            "last_update_status": meta.get("last_update_status"),
         },
         "current": {
             "season": int(current_summary["season"]) if current_summary.get("season") else None,
@@ -324,18 +335,42 @@ def _meta_bundle(db: sqlite3.Connection, root: Path) -> dict:
             "current": current_summary,
             "prospect": prospect_summary,
         },
+        "team_analysis": _parse_json(meta.get("team_analysis_summary")),
+        "update": {
+            "last_check": meta.get("last_update_check_utc"),
+            "last_status": meta.get("last_update_status"),
+            "last_message": meta.get("last_update_message"),
+            "last_run": meta.get("last_update_run_utc"),
+        },
         "reports": _live_report_files(root),
         "metadata": meta,
         "api_version": 1,
     }
 
 
-def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = None) -> Flask:
+def create_app(
+    db_path: str | Path | None = None,
+    root_dir: str | Path | None = None,
+    data_dir: str | Path | None = None,
+    updater: UpdateManager | None = None,
+) -> Flask:
     root = Path(root_dir).resolve() if root_dir else ROOT_DIR
+    db_path_resolved = Path(db_path or os.environ.get("NHL_DB_PATH") or (root / "data" / "nhl.db")).resolve()
+    resolved_data_dir = Path(data_dir).resolve() if data_dir else db_path_resolved.parent
     app = Flask(__name__, template_folder=str(root / "templates"), static_folder=str(root / "static"), static_url_path="/static")
     app.config["ROOT_DIR"] = str(root)
-    app.config["DB_PATH"] = str(Path(db_path or os.environ.get("NHL_DB_PATH") or (root / "data" / "nhl.db")).resolve())
+    app.config["DB_PATH"] = str(db_path_resolved)
+    app.config["DATA_DIR"] = str(resolved_data_dir)
+    if updater is not None:
+        app.config["UPDATER"] = updater
     app.json.sort_keys = False
+
+    def get_updater() -> UpdateManager:
+        if "UPDATER" not in app.config:
+            app.config["UPDATER"] = UpdateManager(
+                Path(app.config["DB_PATH"]), Path(app.config["DATA_DIR"])
+            )
+        return app.config["UPDATER"]
 
     def db() -> sqlite3.Connection:
         if "db" not in g:
@@ -391,18 +426,30 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
         connection = db()
         bundle = _meta_bundle(connection, root)
         latest = bundle["latest_complete"]
-        top_current = [
-            dict(row)
-            for row in connection.execute(
-                """
+        current_cols = {
+            row["name"] for row in connection.execute("PRAGMA table_info(current_season_projections)")
+        }
+        has_injury_cols = {"injury_status", "injury_adjusted_ros_points", "injury_adjusted_final_points"}.issubset(current_cols)
+        if has_injury_cols:
+            top_current_sql = """
                 SELECT player_id, player_name, team, position, age, draft_label, cohort, games_played_to_date,
                        points_to_date, current_ppg, prior_ppg, projected_ros_pts_per_team_game, projected_ros_points,
-                       projected_final_points, pi80_low_ros_points, pi80_high_ros_points, projected_ros_pts_per_team_game - current_ppg AS pace_change
+                       projected_final_points, pi80_low_ros_points, pi80_high_ros_points,
+                       projected_ros_pts_per_team_game - current_ppg AS pace_change,
+                       injury_status, injury_group, injury_adjusted_ros_points, injury_adjusted_final_points
+                FROM current_season_projections
+                ORDER BY COALESCE(injury_adjusted_ros_points, projected_ros_points) DESC, projected_ros_points DESC LIMIT 8
+            """
+        else:
+            top_current_sql = """
+                SELECT player_id, player_name, team, position, age, draft_label, cohort, games_played_to_date,
+                       points_to_date, current_ppg, prior_ppg, projected_ros_pts_per_team_game, projected_ros_points,
+                       projected_final_points, pi80_low_ros_points, pi80_high_ros_points,
+                       projected_ros_pts_per_team_game - current_ppg AS pace_change
                 FROM current_season_projections
                 ORDER BY projected_ros_points DESC LIMIT 8
-                """
-            )
-        ]
+            """
+        top_current = [dict(row) for row in connection.execute(top_current_sql)]
         top_prospects = [
             dict(row)
             for row in connection.execute(
@@ -470,6 +517,8 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
         sort_map = {
             "projected_ros_points": "projected_ros_points",
             "projected_final_points": "projected_final_points",
+            "injury_adjusted_ros_points": "COALESCE(injury_adjusted_ros_points, projected_ros_points)",
+            "injury_adjusted_final_points": "COALESCE(injury_adjusted_final_points, projected_final_points)",
             "projected_ros_pts_per_team_game": "projected_ros_pts_per_team_game",
             "current_ppg": "current_ppg",
             "prior_ppg": "prior_ppg",
@@ -478,6 +527,12 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
             "age": "age",
             "pace_change": "(projected_ros_pts_per_team_game - current_ppg)",
         }
+        current_cols = {
+            row[1] for row in connection.execute("PRAGMA table_info(current_season_projections)")
+        }
+        if "injury_adjusted_ros_points" not in current_cols:
+            sort_map.pop("injury_adjusted_ros_points", None)
+            sort_map.pop("injury_adjusted_final_points", None)
         sort_expr, direction, sort_key = _order(
             request.args.get("sort", "projected_ros_points"),
             request.args.get("order", "desc"),
@@ -623,6 +678,31 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
         if not seasons:
             abort(404)
         projection = connection.execute("SELECT * FROM current_season_projections WHERE player_id = ?", (player_id,)).fetchone()
+        injury_rows = []
+        try:
+            injury_rows = [
+                dict(r)
+                for r in connection.execute(
+                    "SELECT status, status_group, is_ir, is_out, availability_factor, injury_date, short_comment "
+                    "FROM team_injuries WHERE player_id = ? ORDER BY is_ir DESC, injury_date DESC",
+                    (player_id,),
+                )
+            ]
+        except sqlite3.Error:
+            injury_rows = []
+        if not injury_rows and projection is not None and "injury_status" in projection.keys():
+            if projection["injury_status"]:
+                injury_rows.append(
+                    {
+                        "status": projection["injury_status"],
+                        "status_group": projection["injury_group"] if "injury_group" in projection.keys() else None,
+                        "is_ir": projection["injury_is_ir"] if "injury_is_ir" in projection.keys() else 0,
+                        "is_out": projection["injury_is_out"] if "injury_is_out" in projection.keys() else 0,
+                        "availability_factor": projection["availability_factor"],
+                        "injury_date": None,
+                        "short_comment": None,
+                    }
+                )
         requested_season = request.args.get("season")
         latest_season = int(requested_season) if requested_season and requested_season.isdigit() else int(seasons[-1]["season"])
         if latest_season not in {int(s["season"]) for s in seasons}:
@@ -669,6 +749,7 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
                 "career": career,
                 "seasons": seasons,
                 "projection": dict(projection) if projection else None,
+                "injuries": injury_rows,
                 "linemates": linemates,
                 "linemate_season": latest_season,
                 "linemate_season_label": selected["season_label"],
@@ -853,6 +934,164 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
                     ncaa_seasons.append(dict(candidate))
         return jsonify({"row": row_dict, "draft_pick": dict(pick) if pick else None, "combine_tests": combine_tests, "ncaa_seasons": ncaa_seasons})
 
+    @app.route("/api/playoffs")
+    def playoffs():
+        connection = db()
+        q = (request.args.get("q") or "").strip()
+        conference = (request.args.get("conference") or "").strip().upper()
+        try:
+            rows = [
+                dict(r)
+                for r in connection.execute(
+                    "SELECT * FROM team_playoff_odds ORDER BY playoff_odds DESC, points DESC, team ASC"
+                )
+            ]
+        except sqlite3.Error:
+            return jsonify({"rows": [], "summary": {}, "filters": {"conferences": []}})
+        filters = {
+            "conferences": sorted({r["conference"] for r in rows if r.get("conference")}),
+            "divisions": sorted({r["division"] for r in rows if r.get("division")}),
+        }
+        if q:
+            needle = q.casefold()
+            rows = [
+                r
+                for r in rows
+                if needle in str(r.get("team", "")).casefold()
+                or needle in str(r.get("team_name", "")).casefold()
+            ]
+        if conference:
+            rows = [r for r in rows if str(r.get("conference", "")).upper() == conference]
+        try:
+            injury_rows = [
+                dict(r) for r in connection.execute("SELECT * FROM team_injuries ORDER BY is_ir DESC, team, player_name")
+            ]
+        except sqlite3.Error:
+            injury_rows = []
+        try:
+            impact_rows = [
+                dict(r)
+                for r in connection.execute(
+                    """
+                    SELECT player_id, player_name, team, position, games_played, projected_ros_points,
+                           injury_adjusted_ros_points, xg_swing_per_game, est_points_swing, points_share,
+                           playoff_odds_delta, injury_status, injury_group, load_bearing_label
+                    FROM team_player_impact ORDER BY est_points_swing DESC LIMIT 8
+                    """
+                )
+            ]
+        except sqlite3.Error:
+            impact_rows = []
+        meta = _meta_bundle(connection, root)
+        return jsonify(
+            {
+                "rows": rows,
+                "total": len(rows),
+                "filters": filters,
+                "summary": meta.get("team_analysis") or {},
+                "top_impact": impact_rows,
+                "injuries": injury_rows[:200],
+                "injury_count": len(injury_rows),
+                "context_downloaded_at_utc": (meta.get("team_analysis") or {}).get("context_downloaded_at_utc"),
+                "source": meta.get("source", {}),
+            }
+        )
+
+    @app.route("/api/team-analysis/players")
+    def team_analysis_players():
+        connection = db()
+        q = (request.args.get("q") or "").strip()
+        team = (request.args.get("team") or "").strip().upper()
+        label = (request.args.get("label") or "").strip()
+        injured = request.args.get("injured") in {"1", "true", "yes"}
+        page, page_size = _paging()
+        sort_map = {
+            "est_points_swing": "est_points_swing",
+            "playoff_odds_delta": "playoff_odds_delta",
+            "xg_swing_per_game": "xg_swing_per_game",
+            "points_share": "points_share",
+            "projected_ros_points": "projected_ros_points",
+            "injury_adjusted_ros_points": "injury_adjusted_ros_points",
+            "toi5v5_per_game": "toi5v5_per_game",
+            "games_played": "games_played",
+            "player_name": "player_name",
+            "team": "team",
+        }
+        sort_expr, direction, sort_key = _order(
+            request.args.get("sort", "est_points_swing"),
+            request.args.get("order", "desc"),
+            sort_map,
+            "est_points_swing",
+            "desc",
+            "est_points_swing",
+        )
+        where = ["1 = 1"]
+        params: list = []
+        if q:
+            where.append("instr(lower(player_name), lower(?)) > 0")
+            params.append(q)
+        if team:
+            where.append("team = ?")
+            params.append(team)
+        if label:
+            where.append("load_bearing_label = ?")
+            params.append(label)
+        if injured:
+            where.append("COALESCE(injury_status, '') <> ''")
+        where_sql = " AND ".join(where)
+        try:
+            total = connection.execute(
+                f"SELECT COUNT(*) FROM team_player_impact WHERE {where_sql}", params
+            ).fetchone()[0]
+            pages = max(1, (int(total) + page_size - 1) // page_size)
+            rows = [
+                dict(r)
+                for r in connection.execute(
+                    f"SELECT * FROM team_player_impact WHERE {where_sql} "
+                    f"ORDER BY {sort_expr} {direction}, projected_ros_points DESC, player_name ASC "
+                    "LIMIT ? OFFSET ?",
+                    [*params, page_size, (page - 1) * page_size],
+                )
+            ]
+            filters = {
+                "teams": [r[0] for r in connection.execute("SELECT DISTINCT team FROM team_player_impact ORDER BY team")],
+                "labels": [r[0] for r in connection.execute("SELECT DISTINCT load_bearing_label FROM team_player_impact ORDER BY load_bearing_label")],
+            }
+        except sqlite3.Error:
+            total, pages, rows = 0, 1, []
+            filters = {"teams": [], "labels": []}
+        return jsonify(
+            {
+                "rows": rows,
+                "total": int(total),
+                "page": page,
+                "page_size": page_size,
+                "pages": pages,
+                "sort": sort_key,
+                "order": direction.lower(),
+                "filters": filters,
+            }
+        )
+
+    @app.route("/api/update/status")
+    def update_status():
+        updater = get_updater()
+        status = updater.status()
+        meta = _metadata(db())
+        status["last_check_utc"] = meta.get("last_update_check_utc")
+        status["last_status"] = meta.get("last_update_status")
+        status["last_message"] = meta.get("last_update_message")
+        status["last_run_utc"] = meta.get("last_update_run_utc")
+        status["model_built_at_utc"] = meta.get("model_built_at_utc")
+        status["team_analysis_built_at_utc"] = meta.get("team_analysis_built_at_utc")
+        return jsonify(status)
+
+    @app.route("/api/update", methods=["POST"])
+    def trigger_update():
+        updater = get_updater()
+        status = updater.trigger(force=True)
+        return jsonify(status), 202
+
     @app.route("/api/breakouts")
     def breakouts():
         connection = db()
@@ -922,7 +1161,49 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
                 (team, season),
             )
         ]
-        return jsonify({"team": team, "season": season, "selected": dict(selected) if selected else None, "history": history, "skaters": skaters, "goalies": goalies})
+        playoff = None
+        injuries = []
+        impact_players = []
+        try:
+            row_playoff = connection.execute(
+                "SELECT * FROM team_playoff_odds WHERE team = ? ORDER BY as_of_date DESC LIMIT 1", (team,)
+            ).fetchone()
+            playoff = dict(row_playoff) if row_playoff else None
+            injuries = [
+                dict(r)
+                for r in connection.execute(
+                    "SELECT * FROM team_injuries WHERE team = ? ORDER BY is_ir DESC, player_name", (team,)
+                )
+            ]
+            impact_players = [
+                dict(r)
+                for r in connection.execute(
+                    """
+                    SELECT player_id, player_name, position, games_played, toi5v5_per_game, points_share,
+                           xg_swing_per_game, est_points_swing, injury_status, injury_group,
+                           projected_ros_points, injury_adjusted_ros_points, playoff_odds_with,
+                           playoff_odds_without, playoff_odds_delta, load_bearing_label
+                    FROM team_player_impact WHERE team = ?
+                    ORDER BY est_points_swing DESC, projected_ros_points DESC LIMIT 12
+                    """,
+                    (team,),
+                )
+            ]
+        except sqlite3.Error:
+            playoff, injuries, impact_players = None, [], []
+        return jsonify(
+            {
+                "team": team,
+                "season": season,
+                "selected": dict(selected) if selected else None,
+                "history": history,
+                "skaters": skaters,
+                "goalies": goalies,
+                "playoff": playoff,
+                "injuries": injuries,
+                "impact_players": impact_players,
+            }
+        )
 
     @app.route("/api/goalies")
     def goalies():
@@ -971,6 +1252,7 @@ def create_app(db_path: str | Path | None = None, root_dir: str | Path | None = 
             ("game_logs", "data/raw/game_logs/manifest.json"),
             ("ncaa", "data/raw/ncaa/manifest.json"),
             ("combine", "data/raw/combine/manifest.json"),
+            ("nhl_context", "data/raw/nhl_context/manifest.json"),
         ):
             path = root / rel
             if path.is_file():

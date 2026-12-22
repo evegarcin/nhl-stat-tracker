@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from .current_model import (
+    CURRENT_SEASON,
     MIN_GP,
     MODEL_FEATURES,
     build_current_panel,
@@ -20,6 +21,7 @@ from .combine import build_combine_features, download_combine_data, load_combine
 from .game_logs import (
     DEFAULT_MODEL_SEASONS,
     download_game_logs,
+    latest_game_date,
 )
 from .ncaa import build_ncaa_features, download_ncaa_stats, load_ncaa_stats
 from .model_utils import (
@@ -1107,6 +1109,8 @@ def _write_prediction_tables(
         current_model_summary = {
             "season": int(current["predictions"]["season"].iloc[0]) if len(current["predictions"]) else None,
             "season_label": str(current["predictions"]["season_label"].iloc[0]) if len(current["predictions"]) else None,
+            "live_cutoff_date": str(current.get("live_cutoff_date", "")),
+            "live_games": int(current.get("live_games", 0)),
             "validation": current["validation_summary"],
             "cv": current["cv_summary"],
             "conformal": current["conformal"],
@@ -1231,8 +1235,18 @@ def run_prediction_pipeline(
         refresh=refresh_game_logs,
         delay=delay,
     )
-    panel = build_current_panel(db_path, raw_dir / "game_logs", game_manifest)
+    live_cutoff_date, live_games = latest_game_date(
+        raw_dir / "game_logs", game_manifest, CURRENT_SEASON
+    )
+    panel = build_current_panel(
+        db_path,
+        raw_dir / "game_logs",
+        game_manifest,
+        live_cutoff_date=live_cutoff_date,
+    )
     current = evaluate_current_models(panel)
+    current["live_cutoff_date"] = live_cutoff_date
+    current["live_games"] = live_games
 
     # Prospect research inputs: NCAA D-I season stats and combine top-10 lists.
     ncaa_manifest = download_ncaa_stats(
@@ -1312,7 +1326,7 @@ def run_prediction_pipeline(
             "The data and features are stored for scouting context and future modeling; final prospect rankings are unchanged (section 2.5).",
             "",
             "- **Important:** the final prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. "
-            "Current-season projections are pace-based and do not model future injuries; read the assumption and caveat sections before using either in decisions.",
+            "The raw current-season model is pace-based; injury/IR availability adjustments and team playoff odds are applied separately in the team analysis layer. Read the assumption and caveat sections before using either in decisions.",
             "",
         ]
     )
@@ -1337,8 +1351,8 @@ def run_prediction_pipeline(
             "",
             "## 4. Caveats",
             "",
-            "- **Cutoff and target:** historical models and the live snapshot use Dec 21 data. The 2026-27 snapshot is after games through Dec 21, 2026 "
-            "(34–39 team games). Training seasons are 2021-22 through 2025-26, all 82-game seasons; 2020-21 (56 games) is not used. "
+            f"- **Cutoff and target:** historical training/validation snapshots use Dec 21 data; the live 2026-27 snapshot uses the latest cached game date ({current.get('live_cutoff_date', '')}; {current.get('live_games', 0)} games). "
+            "Training seasons are 2021-22 through 2025-26, all 82-game seasons; 2020-21 (56 games) is not used. "
             "The target is rest-of-season points per remaining team game, so projections assume the player remains available for team games; no injury model is included.",
             "- **Heteroskedasticity and non-normality are present in the current-season residuals.** This is why inference uses robust covariance and intervals use conformal residuals. "
             "Do not interpret classical OLS standard errors or normal-theory prediction intervals from this model.",

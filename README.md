@@ -2,13 +2,14 @@
 
 A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/data.htm) season and game-log data and [NHL.com](https://www.nhl.com/) draft data into a clean SQLite database and calibrated projections for fantasy-hockey research: player career arcs, teammate context, draft pedigree, breakouts, rookie-season comparisons, current-season projections, and draft-prospect projections.
 
-**Built in chunks. Chunks 1–4 plus the local dashboard are complete:**
+**Built in chunks. Chunks 1–4 plus the dashboard, team analysis, and live updates are complete:**
 
 1. **Chunk 1 — MoneyPuck pipeline:** scrape, clean, validate, and load season-level skater/goalie/team/line data.
 2. **Chunk 2 — analysis + draft context:** NHL draft picks matched to MoneyPuck players, targeted NHL player-detail enrichment, a `player_season_analysis` table, and a generated breakout/rookie report.
 3. **Chunk 3 — prediction models:** cutoff-validated current-season projections from skater game logs, plus draft-prospect regular-status and career-scoring models with assumption checks, ANOVA/Wald block tests, and conformal intervals.
 4. **Chunk 4 — NCAA + combine enrichment:** scraped/cached NCAA D-I men's hockey skater stats (2005-06 → 2025-26) and NHL Scouting Combine top-10 results (2008–2018 + official 2026 PDF), matched them to draft picks, and tested them as prospect features. They did **not** improve out-of-time validation, so the baseline models remain final; the data and features are kept as scouting context tables/columns.
 5. **Chunk 5 — local dashboard:** a read-only Flask UI and JSON API over `data/nhl.db` with overview-first tabs for each section, searchable/sortable tables, player/prospect/team detail panels, model validation views, and report previews. No frontend build step and zero network requests while browsing.
+6. **Chunk 6 — team analysis + live updates:** a rolling game cutoff that advances with each MoneyPuck game log update, NHL standings and ESPN injury/IR context, simulated playoff odds, load-bearing player impact (with/without scenarios), injury-adjusted projections, and a polite background updater plus manual Update data button.
 
 > **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
 
@@ -37,7 +38,7 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 
 ### Prediction models (`python -m nhl_tracker model`)
 
-- **Current-season projections (2026-27):** caches six MoneyPuck skater game-log ZIPs (2021-22 → 2026-27, ~123 MB) and recreates the Dec 21 information set for each season. Four seasons train, 2025-26 is held out, and the final models refit on five seasons. Targets rest-of-season points per remaining team game with separate returning-player and rookie/no-prior models.
+- **Current-season projections (2026-27):** caches six MoneyPuck skater game-log ZIPs (2021-22 → 2026-27, ~123 MB). Historical training/validation uses the Dec 21 cutoff for each season; the live snapshot uses the latest game date in the refreshed game log so projections advance with every game played. Four seasons train, 2025-26 is held out, and the final models refit on five seasons. Targets rest-of-season points per remaining team game with separate returning-player and rookie/no-prior models.
 - **Draft prospect projections (2026 class):** logistic regression for P(skater becomes a 100+ GP regular), OLS on log1p era-adjusted career scoring among regulars, and a separate P(goalie plays 50+ NHL games) model. Picks from 2008-2018 (at least eight seasons of follow-up) train/validate the models.
 - **Assumption checks and validation:** linearity (RESET / Box-Tidwell), multicollinearity (VIF, condition number), homoskedasticity (Breusch-Pagan), residual normality (Jarque-Bera), dependence/clustering, influence (Cook's D + refit sensitivity), calibration, grouped out-of-time validation, leave-one-season-out CV, and conformal prediction intervals. Heteroskedasticity/non-normality are handled with robust covariance and conformal intervals, not ignored.
 - **NCAA + combine research enrichment:** caches 21 NCAA D-I seasons (29,736 skater-seasons, 2005-06 → 2025-26) and 1,428 combine top-10 rows (2008–2018 top-10 pages + official 2026 results PDF). Pre-draft NCAA features match 85 of 2,081 skater picks in the 2008–2018 modeling window; combine performance top-10s match 460. Both blocks were tested as additions to the prospect probability and career-scoring models and **not retained** because holdout/CV metrics did not improve (details in report §2.5). The features remain in `draft_prospect_projections.csv` and SQLite tables `ncaa_skater_seasons` and `combine_top10_results`.
@@ -50,6 +51,20 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **Built for exploration:** global player search, sortable and paginated tables, season selectors, breakout/rookie filters, model tab breakdowns, report/preview modal, and read-only access to the local database.
 - **Live by construction:** the UI reads the SQLite tables and metadata JSON written by `build` and `model`. Re-run the pipeline and refresh the page; there is no separate frontend database or build step.
 - **Local and read-only:** binds to `127.0.0.1` by default, opens SQLite with `query_only=ON`, and serves only generated report/validation artifacts through the preview route.
+
+### Team analysis, playoff odds, injuries & load-bearing players (`python -m nhl_tracker team`)
+
+- **Playoff odds:** 4,000 seeded Monte Carlo simulations of each team's remaining games. Team strength blends standings points percentage (65%) with 5-on-5 xG share from MoneyPuck game logs (35%); qualification uses top 3 per division + 2 wild cards per conference. Remaining opponents are treated as average (no strength-of-schedule term).
+- **Injuries / IR:** the official NHL standings API and ESPN's public NHL injury feed are cached under `data/raw/nhl_context/`. IR/Out skaters are unavailable for current odds, Day-To-Day is 50% available. `current_season_projections` gains `injury_status`, `injury_group`, `injury_is_ir`, `injury_is_out`, `availability_factor`, `injury_adjusted_ros_points`, and `injury_adjusted_final_points`; raw model projections are preserved alongside the adjusted values.
+- **Load-bearing players:** for each projected skater, 5-on-5 on-ice vs. off-ice xG differential per 60 is converted to an estimated team-strength swing (shrunk for sample size). Common-random-number with/without scenarios give `playoff_odds_with`, `playoff_odds_without`, `playoff_odds_delta`, and an estimated standings-points swing. Labels: **Load-bearing**, **Important**, **Depth**, **Replaceable**. This directly answers whether a team misses a player or is mostly fine without them.
+- **Player + team views:** `team_playoff_odds`, `team_player_impact`, and `team_injuries` tables, plus `reports/team_analysis_report.md` and CSVs under `reports/predictions/`. The Team analysis dashboard view has Overview, Playoff odds, and Load-bearing players tabs; team drawers show the current playoff outlook, injuries, and top load-bearing skaters.
+- **Injury-aware projections in the UI:** current-season leaderboards and player drawers flag IR/Out/DTD players and show injury-adjusted ROS/final points; the team simulation already excludes unavailable players.
+
+### Live updates (`python -m nhl_tracker update` / background updater)
+
+- **Incremental check:** one small MoneyPuck `update_date.txt` request, plus NHL standings and ESPN injuries. If MoneyPuck's timestamp changed, only the current-season skater game-log ZIP is refreshed; the model pipeline then recomputes with the latest game date. If only standings/injuries changed, only team analysis is rebuilt. If nothing changed, no model refit runs.
+- **Dashboard:** `python app.py` / `python -m nhl_tracker serve` starts a background updater (default every 15 minutes; disable with `--no-auto-update`, change cadence with `--refresh-minutes`). The top bar has an **Update data** button that triggers an immediate forced check and reloads when finished. The UI polls local metadata and refreshes when a new build is available.
+- **Manual one-shot:** `python -m nhl_tracker update` checks and updates only if needed; add `--force` to refresh the current game log and refit regardless of timestamp. Full `model` runs remain cached/offline by default.
 
 ### Snapshot from the latest build (2026-12-22)
 
@@ -69,6 +84,9 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 | `draft_prospect_projections` (model output) | 223 projectable 2026 picks (191 skaters + 32 goalies), incl. NCAA/combine context |
 | `ncaa_skater_seasons` (research input) | 29,736 NCAA D-I skater-seasons (2005-06 → 2025-26) |
 | `combine_top10_results` (research input) | 1,428 combine top-10 rows (2008–2018 + 2026) |
+| `team_playoff_odds` (team output) | 32 teams with injury-adjusted and healthy playoff odds + projections |
+| `team_player_impact` (load-bearing output) | 690 projected skaters with xG swing, with/without odds, and labels |
+| `team_injuries` (injury/IR context) | 108 listed injuries (83 IR) at the latest refresh |
 | `data/nhl.db` | ~215 MB |
 | `data/raw/` | ~194 MB (game logs ~123 MB, NCAA ~18 MB, combine ~1 MB) |
 
@@ -101,10 +119,20 @@ python -m nhl_tracker model
 # Re-download all model inputs (game logs, NCAA stats, combine data), then refit
 python -m nhl_tracker model --refresh
 
+# Build team analysis tables (downloads NHL standings + ESPN injuries if uncached)
+python -m nhl_tracker team
+python -m nhl_tracker team --refresh
+
+# Check MoneyPuck/NHL/ESPN; refit only if something changed
+python -m nhl_tracker update
+python -m nhl_tracker update --force
+
 # Launch the local read-only dashboard at http://127.0.0.1:5000
+# (auto-update every 15 minutes by default)
 python app.py
 # or, equivalently
 python -m nhl_tracker serve --port 5000
+python app.py --no-auto-update --refresh-minutes 15
 
 # Request spacing / custom paths
 python -m nhl_tracker build --refresh --delay 2.5 --nhl-delay 1.5 --db data/nhl.db
@@ -123,9 +151,12 @@ data/
 reports/
 ├── breakout_rookie_report.md     # generated descriptive analysis report
 ├── prediction_report.md          # generated model report: assumptions, validation, projections
+├── team_analysis_report.md       # team playoff odds, injuries, load-bearing skaters
 ├── predictions/
 │   ├── current_season_projections.csv
-│   └── draft_prospect_projections.csv
+│   ├── draft_prospect_projections.csv
+│   ├── team_playoff_odds.csv
+│   └── team_player_impact.csv
 └── model_diagnostics/            # calibration and holdout plots
 ```
 
@@ -195,7 +226,7 @@ Run `python -m nhl_tracker model` after `build`. The full report is `reports/pre
 ### Current-season model (2026-27)
 
 - **Target:** rest-of-season points per remaining team game, `(final points − points at cutoff) / (82 − team games at cutoff)`. It is not a projected 82-game total and does not include an injury model; projecting ROS points = predicted rate × the player's team's remaining games assumes the player is available for those team games.
-- **Cutoffs:** Dec 21 for each season, including the live snapshot after games through Dec 21, 2026 (teams had played 34–39 games). Seasons 2021-22 → 2025-26 are all 82-game seasons; 2020-21 (56 games) is excluded.
+- **Cutoffs:** Dec 21 for each historical training/validation season. The live 2026-27 snapshot uses the latest game date in the cached/refreshed MoneyPuck game log (at the initial build: Dec 21, 2026, 589 games, teams had played 34–39 games). Seasons 2021-22 → 2025-26 are all 82-game seasons; 2020-21 (56 games) is excluded.
 - **Training / validation:** fit on 2021-22 → 2024-25, holdout 2025-26 (686 skaters with ≥ 10 GP at cutoff), leave-one-season-out CV over all five historical seasons, then refit on 2021-22 → 2025-26 for 2026-27.
 - **Cohorts:** returning skaters (prior NHL season with ≥ 20 GP) and rookies/no-prior skaters. The returning model uses current PPG, prior-season PPG, GP at cutoff, a centered PPG×GP reliability interaction, power-play time share, on-ice xG%, age, and defenceman status. The rookie model uses current PPG, GP at cutoff, and their interaction. The response is `log1p` transformed; predictions use Duan smearing.
 - **Why these variables:** PP time share and on-ice xG% were added only after robust nested block tests supported them. Current-season teammate quality was not used because MoneyPuck line rows are full-season (leaky at a midseason cutoff); prior-season teammate/role context was explored but not retained due to collinearity without meaningful out-of-time gain.
@@ -246,6 +277,9 @@ These checks are what "the drill" requires here: valid out-of-time evaluation, e
 | `metadata` | key/value provenance, credit, definitions, and caveats | `key` |
 | `ncaa_skater_seasons` | NCAA D-I men's skater × season (from `model`; 2005-06 → 2025-26) | indexed on `(season_end, name_key)` |
 | `combine_top10_results` | draft year × combine test × top-10 player (from `model`) | indexed on `(draft_year, test_group, name_key)` |
+| `team_playoff_odds` | team × current season snapshot (from `team`) with simulated odds | replace on each team run |
+| `team_player_impact` | projected skater × current season (load-bearing metrics/scenarios) | indexed on `(team, player_id)` |
+| `team_injuries` | current ESPN injury/IR listing per team | indexed on `team` |
 
 `situation` is `all`, `5on5`, `5on4` (power play), `4on5` (penalty kill), or `other`. `line_seasons` has only `5on5` rows; `position` is `line` (three forwards) or `pairing` (two defencemen).
 
@@ -340,7 +374,7 @@ Override with `python -m nhl_tracker report --season 2024 --top 20 --out reports
 7. **No minimum-games filter is applied in the views/table.** Small samples produce extreme rates. Filter on `games_played`, prior GP, and/or ice time.
 8. **Goalie wins and shutouts are not in MoneyPuck's season summary.** They require game-level data. `player_season_analysis` covers skaters only.
 9. **xG and related metrics are MoneyPuck's model outputs**, not ground truth. `goals_above_expected` and on-ice xG% are useful process signals, not guaranteed forecasts.
-10. **Projection models have limits.** The current-season model is a pace projection from Dec 21 data with empirical intervals; it does not model injuries, trades, or lineup changes after the cutoff. The prospect model is a draft-slot/bio prior without junior scoring; the goalie sample is small. Treat both as decision aids alongside scouting and news, not as certainties.
+10. **Projection models have limits.** The raw current-season model is a pace projection with empirical intervals; injury/IR availability and team playoff odds are applied in the separate team analysis layer, not inside the player OLS coefficients. Trades, lineup changes, and opponent strength of schedule are not modeled; remaining games use average opponents. The prospect model is a draft-slot/bio prior without junior scoring; the goalie sample is small. Treat both as decision aids alongside scouting and news, not as certainties.
 
 The same warnings are written to `data/clean_report.json` on every build.
 
@@ -379,10 +413,12 @@ nhl_tracker/
 ├── ncaa.py          # NCAA D-I skater stats cache, parser, school/name matching, pre-draft features
 ├── combine.py       # combine top-10 cache/parsers (Topend Sports + official 2026 PDF) and features
 ├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction/research tables
+├── team_analysis.py # playoff Monte Carlo, injury/IR context, load-bearing player impact
+├── update.py        # incremental MoneyPuck/NHL/ESPN updater + background UpdateManager
 ├── web.py           # read-only Flask dashboard, JSON API, detail/file preview routes
 ├── validation.py    # checks + clean_report.json
 ├── database.py      # SQLite writer, indexes, metadata, atomic replace
-└── cli.py           # build, report, model, and serve commands
+└── cli.py           # build, report, model, team, update, and serve commands
 app.py               # run the local dashboard (`python app.py`)
 templates/index.html # dashboard shell
 static/              # dashboard CSS + JS (no build step)
@@ -403,4 +439,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-53 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, dashboard API routes/preview security/CLI serve parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
+60 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, load-bearing tables, dashboard/team-analysis API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
