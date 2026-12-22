@@ -260,7 +260,7 @@ def _breakout_payload(db: sqlite3.Connection, season: int | None = None) -> dict
     rookies = rookies_all.head(100).copy()
     rookies["pp_toi_pg"] = rookies["pp_toi_seconds"] / 60.0
     breakout = breakout.copy()
-    breakout["ppm_delta"] = (breakout["delta_ppg"]).round(3)
+    breakout["ppm_delta"] = pd.to_numeric(breakout["delta_ppg"], errors="coerce").round(3)
     return {
         "season": season_id,
         "season_label": season_label,
@@ -711,7 +711,7 @@ def create_app(
                 JOIN (SELECT player_id, MAX(season) AS max_season FROM player_season_analysis GROUP BY player_id) m
                   ON m.player_id = psa.player_id AND m.max_season = psa.season
             )
-            SELECT agg.*, latest.team AS last_team, latest.position, latest.draft_label, latest.draft_tier,
+            SELECT agg.*, p.player_name, latest.team AS last_team, latest.position, latest.draft_label, latest.draft_tier,
                    latest.draft_overall_pick, p.birth_date, p.birth_year, p.nationality, p.height_inches, p.weight_lbs,
                    c.team AS current_team, c.projected_ros_points, c.projected_final_points
             FROM agg JOIN latest ON latest.player_id = agg.player_id JOIN players p ON p.player_id = agg.player_id

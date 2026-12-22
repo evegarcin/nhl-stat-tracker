@@ -27,7 +27,7 @@
     },
     current: {
       title: "Current season",
-      subtitle: "Cutoff-validated rest-of-season skater point projections",
+      subtitle: "Cutoff-validated rest-of-season player point projections",
     },
     prospects: {
       title: "Draft prospects",
@@ -35,7 +35,7 @@
     },
     players: {
       title: "Players",
-      subtitle: "Career skater totals, draft pedigree, and season-level detail",
+      subtitle: "Career player totals, draft pedigree, and season-level detail",
     },
     breakouts: {
       title: "Breakouts & rookies",
@@ -658,7 +658,7 @@
         <div class="detail-kv"><div class="k">Combine top-10s</div><div class="v">${fmtInt(row.combine_perf_top10_count)}</div></div>
       </div>` : `
       <div class="detail-grid">
-        <div class="detail-kv"><div class="k">Skater rank</div><div class="v">#${fmtInt(row.skater_prospect_rank)}</div></div>
+        <div class="detail-kv"><div class="k">Player rank</div><div class="v">#${fmtInt(row.skater_prospect_rank)}</div></div>
         <div class="detail-kv"><div class="k">P(100+ GP regular)</div><div class="v">${fmtProb(row.p_nhl_regular_100gp, 3)}</div></div>
         <div class="detail-kv"><div class="k">PPG if regular</div><div class="v">${fmt(row.projected_career_ppg_if_regular, 3)}</div></div>
         <div class="detail-kv"><div class="k">80% PI</div><div class="v">${fmt(row.projected_career_ppg_pi80_low, 2)} – ${fmt(row.projected_career_ppg_pi80_high, 2)}</div></div>
@@ -754,7 +754,7 @@
         <td class="right strong">${fmtInt(s.points)}</td>
         <td class="right">${fmt(s.points_per_game, 3)}</td>
         <td class="right">${fmtPct(s.on_ice_x_goals_pct)}</td>
-      </tr>`).join("") : `<tr><td colspan="9"><div class="empty-state">No skater rows for this season.</div></td></tr>`;
+      </tr>`).join("") : `<tr><td colspan="9"><div class="empty-state">No player rows for this season.</div></td></tr>`;
 
     const goalieRows = goalies.length ? goalies.map((g) => `
       <tr>
@@ -837,7 +837,7 @@
       </div>` : "";
     const impactHtml = impactPlayers.length ? `
       <div class="detail-section">
-        <h4>Load-bearing skaters</h4>
+        <h4>Load-bearing players</h4>
         <div class="detail-card">
           <div class="table-wrap">
             <table class="data compact">
@@ -898,7 +898,7 @@
       </div>
 
       <div class="detail-section">
-        <h4>Top skaters · ${esc(seasonLabel)}</h4>
+        <h4>Top players · ${esc(seasonLabel)}</h4>
         <div class="detail-card">
           <div class="table-wrap">
             <table class="data compact">
@@ -1022,14 +1022,14 @@
 
       <div class="overview-stats">
         <div class="overview-stat">
-          <span>Skater projections</span>
+          <span>Player projections</span>
           <strong>${fmtInt(current.n)}</strong>
           <small>${esc(current.season_label || seasonLabel)} rest of season</small>
         </div>
         <div class="overview-stat">
           <span>2026 draft picks</span>
           <strong>${fmtInt(draft.n)}</strong>
-          <small>skaters and goalies</small>
+          <small>players and goalies</small>
         </div>
         <div class="overview-stat">
           <span>Model build</span>
@@ -1059,7 +1059,7 @@
           <div class="card-head bordered">
             <div>
               <div class="card-title">2026 draft board</div>
-              <div class="card-sub">Top skaters by expected career scoring</div>
+              <div class="card-sub">Top players by expected career scoring</div>
             </div>
             <a class="btn btn-sm" href="#prospects">View all</a>
           </div>
@@ -1217,7 +1217,7 @@
     const stats = $("#current-overview-stats");
     if (stats) {
       stats.innerHTML = `
-        <div class="overview-stat"><span>Skater projections</span><strong>${fmtInt(metaCurrent.n)}</strong><small>${esc(metaCurrent.season_label || "")}</small></div>
+        <div class="overview-stat"><span>Player projections</span><strong>${fmtInt(metaCurrent.n)}</strong><small>${esc(metaCurrent.season_label || "")}</small></div>
         <div class="overview-stat"><span>Team games played</span><strong>${isNum(metaCurrent.min_team_gp) ? `${metaCurrent.min_team_gp}–${metaCurrent.max_team_gp}` : "—"}</strong><small>at the cutoff</small></div>
         <div class="overview-stat"><span>Model cohort</span><strong>2</strong><small>returning and rookie</small></div>`;
     }
@@ -1278,7 +1278,7 @@
     const html = `
       <div class="context-note" style="margin-bottom:14px">
         <span class="note-icon">i</span>
-        <span><strong>${esc(snapshot.season_label || "")} snapshot</strong> · ${fmtInt(snapshot.n)} skater projections frozen at each team's current games played${isNum(snapshot.min_team_gp) ? ` (${snapshot.min_team_gp}–${snapshot.max_team_gp} team GP)` : ""}. Projected ROS points use the returner/rookie models with conformal intervals; <strong>IR/Out</strong> skaters are flagged and injury-adjusted projections are shown. <strong>Pace change</strong> is projected ROS points per team game minus current PPG.</span>
+        <span><strong>${esc(snapshot.season_label || "")} snapshot</strong> · ${fmtInt(snapshot.n)} player projections frozen at each team's current games played${isNum(snapshot.min_team_gp) ? ` (${snapshot.min_team_gp}–${snapshot.max_team_gp} team GP)` : ""}. Projected ROS points use the returner/rookie models with conformal intervals; <strong>IR/Out</strong> players are flagged and injury-adjusted projections are shown. <strong>Pace change</strong> is projected ROS points per team game minus current PPG.</span>
       </div>`;
     const info = $("#current-info");
     if (info && info.dataset.signature !== html) {
@@ -1332,7 +1332,7 @@
           </thead>
           <tbody>${rows}</tbody>
         </table>
-      </div>` : `<div class="empty-state"><strong>No skaters match these filters</strong><span>Try clearing the search or lowering the minimum GP.</span></div>`;
+      </div>` : `<div class="empty-state"><strong>No players match these filters</strong><span>Try clearing the search or lowering the minimum GP.</span></div>`;
 
     const container = $("#current-table");
     container.innerHTML = tableHtml;
@@ -1348,7 +1348,7 @@
 
     const footer = $("#current-footer");
     footer.innerHTML = `
-      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} skaters · ${esc((data.snapshot && data.snapshot.season_label) || "")}</span>
+      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} players · ${esc((data.snapshot && data.snapshot.season_label) || "")}</span>
       <div class="pagination">
         <button class="btn btn-sm" data-page="${data.page - 2}" ${data.page <= 1 ? "disabled" : ""}>Previous</button>
         <span>Page ${data.page} of ${data.pages}</span>
@@ -1392,7 +1392,7 @@
           <div class="field" style="min-width:auto">
             <label>Class</label>
             <div class="segmented" id="prospect-group" role="group" aria-label="Prospect group">
-              <button type="button" data-group="skater" class="active">Skaters</button>
+              <button type="button" data-group="skater" class="active">Players</button>
               <button type="button" data-group="goalie">Goalies</button>
             </div>
           </div>
@@ -1529,7 +1529,7 @@
         </div>`).join("");
       container.innerHTML = `
         <div class="overview-stats four">
-          <div class="overview-stat"><span>Skater prospects</span><strong>${fmtInt(skaters.total)}</strong><small>2026 draft class</small></div>
+          <div class="overview-stat"><span>Player prospects</span><strong>${fmtInt(skaters.total)}</strong><small>2026 draft class</small></div>
           <div class="overview-stat"><span>Goalie prospects</span><strong>${fmtInt(goalies.total)}</strong><small>2026 draft class</small></div>
           <div class="overview-stat"><span>With NCAA context</span><strong>${fmtInt(cov.target_with_ncaa_pre_draft)}</strong><small>pre-draft seasons matched</small></div>
           <div class="overview-stat"><span>With combine top-10</span><strong>${fmtInt(cov.target_with_combine_perf_top10)}</strong><small>performance top-10s</small></div>
@@ -1537,10 +1537,10 @@
         <div class="overview-grid">
           <div class="card">
             <div class="card-head bordered">
-              <div><div class="card-title">Top skater prospects</div><div class="card-sub">Ranked by expected career scoring</div></div>
+              <div><div class="card-title">Top player prospects</div><div class="card-sub">Ranked by expected career scoring</div></div>
               <button class="btn btn-sm" type="button" data-prospect-open-board>View full board</button>
             </div>
-            <div class="mini-list">${skaterRows || `<div class="empty-state">No skater prospects.</div>`}</div>
+            <div class="mini-list">${skaterRows || `<div class="empty-state">No player prospects.</div>`}</div>
           </div>
           <div class="card">
             <div class="card-head bordered">
@@ -1738,7 +1738,7 @@
 
     const footer = $("#prospect-footer");
     footer.innerHTML = `
-      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} ${isGoalie ? "goalie" : "skater"} picks · ${data.draft_year} class</span>
+      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} ${isGoalie ? "goalie" : "player"} picks · ${data.draft_year} class</span>
       <div class="pagination">
         <button class="btn btn-sm" data-page="${data.page - 2}" ${data.page <= 1 ? "disabled" : ""}>Previous</button>
         <span>Page ${data.page} of ${data.pages}</span>
@@ -2427,7 +2427,7 @@
           <div class="card-head bordered">
             <div>
               <div class="card-title">Team table</div>
-              <div class="card-sub">Click any row for the team profile, underlying trend, and top skaters/goalies</div>
+              <div class="card-sub">Click any row for the team profile, underlying trend, and top players/goalies</div>
             </div>
             <div class="field" style="min-width:220px">
               <label for="team-search">Filter teams</label>
@@ -2969,7 +2969,7 @@
         </div>
         <div class="card">
           <div class="card-head bordered">
-            <div><div class="card-title">Most load-bearing skaters</div><div class="card-sub">Biggest estimated team swing if removed</div></div>
+            <div><div class="card-title">Most load-bearing players</div><div class="card-sub">Biggest estimated team swing if removed</div></div>
             <button class="btn btn-sm" type="button" data-ta-open="load">All players</button>
           </div>
           <div class="mini-list">${impactRows || `<div class="empty-state">No player impact rows yet.</div>`}</div>
@@ -2979,7 +2979,7 @@
       <div class="overview-check">
         <div class="overview-check-copy">
           <div class="card-title">Injuries, IR, and availability</div>
-          <p>Current odds already remove IR/Out skaters (Day-To-Day is 50% available). Adjusted player projections show current points plus available rest-of-season points; the healthy column shows how much is missing.</p>
+          <p>Current odds already remove IR/Out players (Day-To-Day is 50% available). Adjusted player projections show current points plus available rest-of-season points; the healthy column shows how much is missing.</p>
         </div>
         <div class="check-metrics">
           <div><span>On IR</span><strong>${fmtInt(irCount)}</strong></div>
@@ -3120,7 +3120,7 @@
     });
     const footer = $("#ta-load-footer");
     footer.innerHTML = `
-      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} skaters</span>
+      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} players</span>
       <div class="pagination">
         <button class="btn btn-sm" data-ta-page="${data.page - 2}" ${data.page <= 1 ? "disabled" : ""}>Previous</button>
         <span>Page ${data.page} of ${data.pages}</span>
@@ -3170,13 +3170,13 @@
       <div class="tab-panel" id="pf-panel-performers" ${tab === "performers" ? "" : "hidden"}>
         <div class="context-note" style="margin-bottom:14px">
           <span class="note-icon">i</span>
-          <span><strong>Historical playoff performers.</strong> Skaters compare playoff points/GP to regular-season points/GP in the same season; goalies compare playoff save% to regular-season save%. Clutch scores are shrunk for playoff games played. The series model uses the validated prior-playoff-experience signal; individual clutch deltas are shown for scouting context.</span>
+          <span><strong>Historical playoff performers.</strong> Players compare playoff points/GP to regular-season points/GP in the same season; goalies compare playoff save% to regular-season save%. Clutch scores are shrunk for playoff games played. The series model uses the validated prior-playoff-experience signal; individual clutch deltas are shown for scouting context.</span>
         </div>
         <div class="toolbar">
           <div class="field" style="min-width:auto">
             <label>Group</label>
             <div class="segmented" id="pf-type">
-              <button type="button" data-pf-type="skater" class="active">Skaters</button>
+              <button type="button" data-pf-type="skater" class="active">Players</button>
               <button type="button" data-pf-type="goalie">Goalies</button>
             </div>
           </div>
@@ -3331,7 +3331,7 @@
         </div>
         <div class="card">
           <div class="card-head bordered">
-            <div><div class="card-title">Top playoff performers</div><div class="card-sub">Skater playoff PPG vs regular-season PPG</div></div>
+            <div><div class="card-title">Top playoff performers</div><div class="card-sub">Player playoff PPG vs regular-season PPG</div></div>
             <button class="btn btn-sm" type="button" data-pf-open="performers">All performers</button>
           </div>
           <div class="mini-list">${performerRows || `<div class="empty-state">No historical playoff performers yet.</div>`}</div>
@@ -3494,7 +3494,7 @@
     });
     const footer = $("#pf-performer-footer");
     footer.innerHTML = `
-      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} ${isGoalie ? "goalies" : "skaters"}</span>
+      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} ${isGoalie ? "goalies" : "players"}</span>
       <div class="pagination">
         <button class="btn btn-sm" data-pf-page="${data.page - 2}" ${data.page <= 1 ? "disabled" : ""}>Previous</button>
         <span>Page ${data.page} of ${data.pages}</span>
@@ -3572,13 +3572,13 @@
       </tr>`;
     }).join("");
 
-    const holdoutCohortRows = cohortMetricRows(val, [["model", "All skaters"], ["model_returning", "Returning"], ["model_rookie", "Rookie"]]);
-    const cvCohortRows = cohortMetricRows(cv, [["model", "All skaters"], ["model_returning", "Returning"], ["model_rookie", "Rookie"]]);
+    const holdoutCohortRows = cohortMetricRows(val, [["model", "All players"], ["model_returning", "Returning"], ["model_rookie", "Rookie"]]);
+    const cvCohortRows = cohortMetricRows(cv, [["model", "All players"], ["model_returning", "Returning"], ["model_rookie", "Rookie"]]);
 
     const calibrationRows = ["all", "returning", "rookie"].map((key) => {
       const r = (current.holdout_calibration || {})[key];
       if (!r) return "";
-      return `<tr><td class="strong">${key === "all" ? "All skaters" : key === "returning" ? "Returning" : "Rookie"}</td><td class="right">${fmt(r.intercept, 3)}</td><td class="right">${fmt(r.slope, 3)}</td></tr>`;
+      return `<tr><td class="strong">${key === "all" ? "All players" : key === "returning" ? "Returning" : "Rookie"}</td><td class="right">${fmt(r.intercept, 3)}</td><td class="right">${fmt(r.slope, 3)}</td></tr>`;
     }).join("");
 
     const conformalRows = ["returning", "rookie"].map((key) => {
@@ -3626,7 +3626,7 @@
 
     const currentDiagnostics = ["returning", "rookie"].map((key) => `
       <div>
-        <div class="card-title" style="margin-bottom:9px">${key === "returning" ? "Returning skaters" : "Rookie skaters"}</div>
+        <div class="card-title" style="margin-bottom:9px">${key === "returning" ? "Returning players" : "Rookie players"}</div>
         ${diagGrid((current.diagnostics || {})[key])}
       </div>`).join("");
 
@@ -3683,14 +3683,14 @@
 
     const cov = enrichment.coverage || {};
     const covStats = [
-      ["Training-window skater picks", cov.training_window_skaters],
+      ["Training-window player picks", cov.training_window_skaters],
       ["With pre-draft NCAA seasons", cov.training_window_with_ncaa_pre_draft],
       ["With combine perf. top-10", cov.training_window_with_combine_perf_top10],
       ["NCAA in training years", cov.ncaa_in_train_years],
       ["NCAA in holdout years", cov.ncaa_in_holdout_years],
       ["Combine in training years", cov.combine_in_train_years],
       ["Combine in holdout years", cov.combine_in_holdout_years],
-      ["2026 skater targets", cov.target_skaters],
+      ["2026 player targets", cov.target_skaters],
       ["2026 with pre-draft NCAA", cov.target_with_ncaa_pre_draft],
       ["2026 with combine top-10", cov.target_with_combine_perf_top10],
     ].map(([label, value]) => statBox(label, fmtInt(value))).join("");
@@ -3797,7 +3797,7 @@
 
         <div class="grid-2" style="margin-top:16px;align-items:start">
           <div class="card">
-            <div class="card-head bordered"><div><div class="card-title">Holdout &amp; grouped CV by cohort</div><div class="card-sub">Returning skaters and rookies modeled separately, then combined</div></div></div>
+            <div class="card-head bordered"><div><div class="card-title">Holdout &amp; grouped CV by cohort</div><div class="card-sub">Returning players and rookies modeled separately, then combined</div></div></div>
             <div class="table-wrap">
               <table class="data compact">
                 <thead><tr><th>Cohort</th><th class="right">n</th><th class="right">Rate R²</th><th class="right">RMSE</th><th class="right">Spearman</th><th class="right">ROS RMSE</th></tr></thead>
@@ -3842,11 +3842,11 @@
           <div class="card-pad" style="padding-top:0">
             <div class="grid-2">
               <div>
-                <div class="card-title" style="margin-bottom:8px">Returning skaters</div>
+                <div class="card-title" style="margin-bottom:8px">Returning players</div>
                 <div class="table-wrap"><table class="data compact"><thead><tr><th>Block</th><th>Added features</th><th class="right">df</th><th class="right">Classic F</th><th class="right">Robust χ²</th><th class="right">Robust p</th></tr></thead><tbody>${blockRows((current.block_tests || {}).returning)}</tbody></table></div>
               </div>
               <div>
-                <div class="card-title" style="margin-bottom:8px">Rookie skaters</div>
+                <div class="card-title" style="margin-bottom:8px">Rookie players</div>
                 <div class="table-wrap"><table class="data compact"><thead><tr><th>Block</th><th>Added features</th><th class="right">df</th><th class="right">Classic F</th><th class="right">Robust χ²</th><th class="right">Robust p</th></tr></thead><tbody>${blockRows((current.block_tests || {}).rookie)}</tbody></table></div>
               </div>
             </div>
@@ -4000,14 +4000,14 @@
     const sourceCards = [
       {
         title: "MoneyPuck season data",
-        sub: "Skater, goalie, team, and 5-on-5 line/pairing stats",
+        sub: "Player, goalie, team, and 5-on-5 line/pairing stats",
         url: "https://moneypuck.com/data.htm",
         manifest: manifests.money_puck,
         notes: "Season files, data dictionary, and bios cached locally under data/raw/.",
       },
       {
         title: "MoneyPuck game logs",
-        sub: "Skater game logs for cutoff-validated current-season projections",
+        sub: "Player game logs for cutoff-validated current-season projections",
         url: "https://moneypuck.com/data.htm",
         manifest: manifests.game_logs,
         notes: "Six ZIP archives cached locally; the model reads game logs only for the current-season panel.",
@@ -4038,7 +4038,7 @@
         sub: "College Hockey News scoring archive · 2005-06 → 2025-26",
         url: source.ncaa_url || "https://www.collegehockeynews.com/stats/overall.php",
         manifest: manifests.ncaa,
-        notes: `${fmtInt(counts.ncaa_skater_seasons)} skater-seasons cached. NCAA.com exposes only recent/top-50 pages and stats.ncaa.org blocks automated requests.`,
+        notes: `${fmtInt(counts.ncaa_skater_seasons)} player-seasons cached. NCAA.com exposes only recent/top-50 pages and stats.ncaa.org blocks automated requests.`,
       },
       {
         title: "NHL player headshots",
@@ -4049,7 +4049,7 @@
       },
       {
         title: "Historical playoff data",
-        sub: "NHL official playoff brackets and club playoff skater/goalie stats",
+        sub: "NHL official playoff brackets and club player/goalie stats",
         url: "https://api-web.nhle.com/v1/playoff-bracket/2026",
         manifest: manifests.playoffs,
         notes: "Cached 2016–2025 playoff brackets and team stats power performer history and the series winner model; title odds refresh continuously from current team/standings/injury data.",
@@ -4078,7 +4078,7 @@
     const countLabels = {
       players: "Players (bios)",
       player_season_analysis: "Player-season analysis",
-      skater_seasons: "Raw skater seasons",
+      skater_seasons: "Raw player seasons",
       goalie_seasons: "Raw goalie seasons",
       team_seasons: "Raw team seasons",
       line_seasons: "Line/pairing seasons",
@@ -4088,7 +4088,7 @@
       seasons: "Seasons",
       current_season_projections: "Current projections",
       draft_prospect_projections: "Prospect projections",
-      ncaa_skater_seasons: "NCAA skater-seasons",
+      ncaa_skater_seasons: "NCAA player-seasons",
       combine_top10_results: "Combine top-10 rows",
       team_playoff_odds: "Team playoff odds",
       team_player_impact: "Load-bearing player rows",

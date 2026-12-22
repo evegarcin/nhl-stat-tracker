@@ -246,7 +246,7 @@ def run_model(args: argparse.Namespace) -> int:
     print()
     print("NHL Stat Tracker — prediction run complete")
     print(
-        f"Current season: {summary['current_rows']:,} skater projections; top = "
+        f"Current season: {summary['current_rows']:,} player projections; top = "
         f"{top['player_name']} ({top['projected_ros_points']:.1f} ROS pts, "
         f"{top['projected_final_points']:.1f} projected final pts)"
     )
@@ -283,7 +283,7 @@ def run_team(args: argparse.Namespace) -> int:
     print(
         f"As of {summary['as_of_date']}: {summary['teams']} teams, "
         f"{summary['injuries']} injuries ({summary['ir_count']} IR), "
-        f"{summary['players']} skater impact rows, {summary['sims']} simulations."
+        f"{summary['players']} player impact rows, {summary['sims']} simulations."
     )
     for row in summary["top_playoff_odds"]:
         print(f"  {row['team']}: {row['playoff_odds']:.1%} playoff odds")
