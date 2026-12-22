@@ -205,6 +205,15 @@
     return isNum(value) ? Number(value).toFixed(digits) : "—";
   }
 
+  function fmtAmericanOdds(prob) {
+    if (!isNum(prob)) return "—";
+    const p = Number(prob);
+    if (p >= 0.999) return "Lock";
+    if (p <= 0.001) return "—";
+    if (p > 0.5) return `${Math.round((-100 * p) / (1 - p))}`;
+    return `+${Math.round((100 * (1 - p)) / p)}`;
+  }
+
   function probDecimalCell(value) {
     if (!isNum(value)) return "—";
     const pct = Math.max(0, Math.min(100, Number(value) * 100));
@@ -3426,10 +3435,10 @@
       { key: "power_rank", label: "#", align: "right", render: (r) => fmtInt(r.power_rank) },
       { key: "team", label: "Team", render: (r) => `<span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span>` },
       { key: "conference", label: "Conf" },
-      { key: "playoff_odds", label: "Playoff odds", align: "right", render: (r) => probCell(r.playoff_odds) },
-      { key: "conference_odds", label: "Conference title", align: "right", render: (r) => fmtPct(r.conference_odds, 1) },
-      { key: "finals_odds", label: "Finals", align: "right", render: (r) => fmtPct(r.finals_odds, 1) },
-      { key: "title_odds", label: "Title", align: "right", render: (r) => `<span class="strong">${fmtPct(r.title_odds, 1)}</span>` },
+      { key: "playoff_odds", label: "Playoff odds", align: "right", render: (r) => `<span class="strong">${fmtAmericanOdds(r.playoff_odds)}</span>` },
+      { key: "conference_odds", label: "Conference title", align: "right", render: (r) => fmtAmericanOdds(r.conference_odds) },
+      { key: "finals_odds", label: "Finals", align: "right", render: (r) => fmtAmericanOdds(r.finals_odds) },
+      { key: "title_odds", label: "Title", align: "right", render: (r) => `<span class="strong">${fmtAmericanOdds(r.title_odds)}</span>` },
       { key: "prior_playoff_gp", label: "Prior playoff GP", align: "right", render: (r) => fmt(r.prior_playoff_gp, 1) },
       { key: "prior_playoff_clutch", label: "Playoff clutch", align: "right", render: (r) => fmtSigned(r.prior_playoff_clutch, 3) },
       { key: "goalie_prior_delta", label: "Goalie delta", align: "right", render: (r) => fmtSigned(r.goalie_prior_delta, 4) },
