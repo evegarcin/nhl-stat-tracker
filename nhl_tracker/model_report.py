@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +12,7 @@ import pandas as pd
 
 from .current_model import (
     MIN_GP,
+    MODEL_FEATURES,
     build_current_panel,
     evaluate_current_models,
 )
@@ -1102,6 +1104,58 @@ def _write_prediction_tables(
         enrichment_meta = prospect.get("enrichment", {})
         ncaa_meta = enrichment_meta.get("ncaa_meta", {})
         combine_meta = enrichment_meta.get("combine_meta", {})
+        current_model_summary = {
+            "season": int(current["predictions"]["season"].iloc[0]) if len(current["predictions"]) else None,
+            "season_label": str(current["predictions"]["season_label"].iloc[0]) if len(current["predictions"]) else None,
+            "validation": current["validation_summary"],
+            "cv": current["cv_summary"],
+            "conformal": current["conformal"],
+            "conformal_coverage": current["conformal_coverage"],
+            "holdout_calibration": current["holdout_calibration"],
+            "features": {cohort: list(features) for cohort, features in MODEL_FEATURES.items()},
+            "train_rows": {
+                cohort: int(current["models"][cohort].train_n) for cohort in current["models"]
+            },
+            "smearing": {
+                cohort: float(current["models"][cohort].smear) for cohort in current["models"]
+            },
+            "diagnostics": current["diagnostics"],
+            "block_tests": current["block_tests"],
+        }
+        prospect_model_summary = {
+            "skater_probability": {
+                "holdout": prospect["skater_probability"]["holdout_metrics"],
+                "cv": prospect["skater_probability"]["cv_metrics"],
+                "diagnostics": prospect["skater_probability"]["diagnostics"],
+                "holdout_calibration": prospect["skater_probability"]["holdout_calibration"],
+                "holdout_hosmer_lemeshow": prospect["skater_probability"]["holdout_hosmer_lemeshow"],
+                "comparison": prospect["skater_probability"]["comparison"],
+            },
+            "career_ppg": {
+                "holdout": prospect["career_ppg"]["holdout_metrics"],
+                "cv": prospect["career_ppg"]["cv_metrics"],
+                "baseline_holdout": prospect["career_ppg"]["baseline_holdout_metrics"],
+                "diagnostics": prospect["career_ppg"]["diagnostics"],
+                "conformal": prospect["career_ppg"]["conformal"],
+                "block_tests": prospect["career_ppg"]["block_tests"],
+            },
+            "goalie_probability": {
+                "holdout": prospect["goalie_probability"]["holdout_metrics"],
+                "cv": prospect["goalie_probability"]["cv_metrics"],
+                "diagnostics": prospect["goalie_probability"]["diagnostics"],
+                "holdout_calibration": prospect["goalie_probability"]["holdout_calibration"],
+                "holdout_hosmer_lemeshow": prospect["goalie_probability"]["holdout_hosmer_lemeshow"],
+            },
+            "enrichment": {
+                "decision": enrichment_meta.get("decision", ""),
+                "retained_in_final_model": enrichment_meta.get("retained_in_final_model", False),
+                "coverage": enrichment_meta.get("coverage", {}),
+                "probability_candidates": enrichment_meta.get("probability_candidates", []),
+                "career_candidates": enrichment_meta.get("career_candidates", []),
+            },
+            "meta": prospect["meta"],
+        }
+        model_built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         meta_rows = [
             ("ncaa_source_name", ncaa_meta.get("source_name", "College Hockey News")),
             ("ncaa_source_url", ncaa_meta.get("source_url", "")),
@@ -1113,6 +1167,21 @@ def _write_prediction_tables(
             ),
             ("combine_rows", str(combine_meta.get("rows", ""))),
             ("prospect_enrichment_decision", enrichment_meta.get("decision", "")),
+            ("model_built_at_utc", model_built_at),
+            (
+                "current_model_summary",
+                json.dumps(
+                    current_model_summary,
+                    default=lambda obj: obj.item() if hasattr(obj, "item") else str(obj),
+                ),
+            ),
+            (
+                "prospect_model_summary",
+                json.dumps(
+                    prospect_model_summary,
+                    default=lambda obj: obj.item() if hasattr(obj, "item") else str(obj),
+                ),
+            ),
         ]
         con.executemany(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)", meta_rows

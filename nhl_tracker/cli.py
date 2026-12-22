@@ -257,13 +257,30 @@ def run_model(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_serve(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir)
+    db_path = Path(args.db) if args.db else data_dir / "nhl.db"
+    if not db_path.is_file():
+        print(f"Database not found: {db_path}. Run `python -m nhl_tracker build` first.")
+        return 1
+    try:
+        from .web import create_app
+    except ImportError as exc:  # pragma: no cover - dependency guard
+        print(f"Flask is required for the UI. Install requirements first: {exc}")
+        return 1
+    app = create_app(db_path=db_path)
+    print(f"Puck Lab running at http://{args.host}:{args.port} (db: {db_path})")
+    app.run(host=args.host, port=args.port, debug=args.debug)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m nhl_tracker",
         description=(
             "Build a local SQLite database from MoneyPuck season data and NHL.com draft "
-            "picks, generate breakout/rookie analysis, and fit current-season + draft "
-            "prospect prediction models."
+            "picks, generate breakout/rookie analysis, fit current-season + draft "
+            "prospect prediction models, and serve the local dashboard."
         ),
     )
     parser.add_argument("--version", action="version", version=__version__)
@@ -350,6 +367,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Seconds between MoneyPuck game-log requests (default: 2.0).",
     )
     model.set_defaults(func=run_model)
+
+    serve = subparsers.add_parser(
+        "serve",
+        help="Launch the local read-only web dashboard (Flask) over the built database.",
+    )
+    serve.add_argument("--data-dir", default="data", help="Directory containing nhl.db.")
+    serve.add_argument("--db", default=None, help="Optional SQLite path.")
+    serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    serve.add_argument("--port", type=int, default=5000, help="Bind port (default: 5000).")
+    serve.add_argument("--debug", action="store_true", help="Run Flask in debug mode.")
+    serve.set_defaults(func=run_serve)
     return parser
 
 

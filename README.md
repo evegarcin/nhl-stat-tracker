@@ -2,12 +2,13 @@
 
 A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/data.htm) season and game-log data and [NHL.com](https://www.nhl.com/) draft data into a clean SQLite database and calibrated projections for fantasy-hockey research: player career arcs, teammate context, draft pedigree, breakouts, rookie-season comparisons, current-season projections, and draft-prospect projections.
 
-**Built in chunks. Chunks 1–4 are complete:**
+**Built in chunks. Chunks 1–4 plus the local dashboard are complete:**
 
 1. **Chunk 1 — MoneyPuck pipeline:** scrape, clean, validate, and load season-level skater/goalie/team/line data.
 2. **Chunk 2 — analysis + draft context:** NHL draft picks matched to MoneyPuck players, targeted NHL player-detail enrichment, a `player_season_analysis` table, and a generated breakout/rookie report.
 3. **Chunk 3 — prediction models:** cutoff-validated current-season projections from skater game logs, plus draft-prospect regular-status and career-scoring models with assumption checks, ANOVA/Wald block tests, and conformal intervals.
 4. **Chunk 4 — NCAA + combine enrichment:** scraped/cached NCAA D-I men's hockey skater stats (2005-06 → 2025-26) and NHL Scouting Combine top-10 results (2008–2018 + official 2026 PDF), matched them to draft picks, and tested them as prospect features. They did **not** improve out-of-time validation, so the baseline models remain final; the data and features are kept as scouting context tables/columns.
+5. **Chunk 5 — local dashboard:** a read-only Flask UI and JSON API over `data/nhl.db` with overview-first tabs for each section, searchable/sortable tables, player/prospect/team detail panels, model validation views, and report previews. No frontend build step and zero network requests while browsing.
 
 > **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
 
@@ -41,6 +42,14 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **Assumption checks and validation:** linearity (RESET / Box-Tidwell), multicollinearity (VIF, condition number), homoskedasticity (Breusch-Pagan), residual normality (Jarque-Bera), dependence/clustering, influence (Cook's D + refit sensitivity), calibration, grouped out-of-time validation, leave-one-season-out CV, and conformal prediction intervals. Heteroskedasticity/non-normality are handled with robust covariance and conformal intervals, not ignored.
 - **NCAA + combine research enrichment:** caches 21 NCAA D-I seasons (29,736 skater-seasons, 2005-06 → 2025-26) and 1,428 combine top-10 rows (2008–2018 top-10 pages + official 2026 results PDF). Pre-draft NCAA features match 85 of 2,081 skater picks in the 2008–2018 modeling window; combine performance top-10s match 460. Both blocks were tested as additions to the prospect probability and career-scoring models and **not retained** because holdout/CV metrics did not improve (details in report §2.5). The features remain in `draft_prospect_projections.csv` and SQLite tables `ncaa_skater_seasons` and `combine_top10_results`.
 - **Outputs:** `reports/prediction_report.md`, `reports/predictions/*.csv`, `reports/model_diagnostics/*.png`, plus SQLite tables `current_season_projections`, `draft_prospect_projections`, `ncaa_skater_seasons`, and `combine_top10_results`.
+
+### Local dashboard (`python app.py` or `python -m nhl_tracker serve`)
+
+- **Overview-first tabs:** every section opens on a light overview (top leaders, key numbers, short explanation) with the full tables, filters, and diagnostics one tab away. Sections: Overview, Current season, Draft prospects, Players, Breakouts & rookies, Teams, Goalies, Models & validation, and Data & sources.
+- **Detail panels:** click any player, prospect, or team to open a slide-over with career/season history, linemates, NCAA/combine context, or team profiles and underlying trends.
+- **Built for exploration:** global player search, sortable and paginated tables, season selectors, breakout/rookie filters, model tab breakdowns, report/preview modal, and read-only access to the local database.
+- **Live by construction:** the UI reads the SQLite tables and metadata JSON written by `build` and `model`. Re-run the pipeline and refresh the page; there is no separate frontend database or build step.
+- **Local and read-only:** binds to `127.0.0.1` by default, opens SQLite with `query_only=ON`, and serves only generated report/validation artifacts through the preview route.
 
 ### Snapshot from the latest build (2026-12-22)
 
@@ -91,6 +100,11 @@ python -m nhl_tracker model
 
 # Re-download all model inputs (game logs, NCAA stats, combine data), then refit
 python -m nhl_tracker model --refresh
+
+# Launch the local read-only dashboard at http://127.0.0.1:5000
+python app.py
+# or, equivalently
+python -m nhl_tracker serve --port 5000
 
 # Request spacing / custom paths
 python -m nhl_tracker build --refresh --delay 2.5 --nhl-delay 1.5 --db data/nhl.db
@@ -365,9 +379,13 @@ nhl_tracker/
 ├── ncaa.py          # NCAA D-I skater stats cache, parser, school/name matching, pre-draft features
 ├── combine.py       # combine top-10 cache/parsers (Topend Sports + official 2026 PDF) and features
 ├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction/research tables
+├── web.py           # read-only Flask dashboard, JSON API, detail/file preview routes
 ├── validation.py    # checks + clean_report.json
 ├── database.py      # SQLite writer, indexes, metadata, atomic replace
-└── cli.py           # build, report, and model commands
+└── cli.py           # build, report, model, and serve commands
+app.py               # run the local dashboard (`python app.py`)
+templates/index.html # dashboard shell
+static/              # dashboard CSS + JS (no build step)
 sql/
 ├── views.sql        # analysis views (incl. player_draft, rookie_seasons)
 └── example_queries.sql
@@ -385,4 +403,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-45 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
+53 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, dashboard API routes/preview security/CLI serve parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).

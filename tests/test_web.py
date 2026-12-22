@@ -1,0 +1,168 @@
+"""Tests for the local read-only Flask dashboard and JSON API."""
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from nhl_tracker.cli import build_parser
+from nhl_tracker.web import create_app
+
+DB_PATH = Path("data/nhl.db")
+pytestmark = pytest.mark.skipif(
+    not DB_PATH.is_file(), reason="Run `python -m nhl_tracker build` and `model` first"
+)
+
+
+@pytest.fixture(scope="module")
+def app():
+    return create_app(db_path=DB_PATH, root_dir=Path(__file__).resolve().parent.parent)
+
+
+@pytest.fixture(scope="module")
+def client(app):
+    return app.test_client()
+
+
+def test_dashboard_page_and_favicon(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Puck Lab" in html
+    assert "/static/styles.css" in html
+    assert "/static/app.js" in html
+    assert "global-search" in html
+    assert client.get("/favicon.ico").status_code == 204
+
+
+def test_meta_and_overview_endpoints(client):
+    meta = client.get("/api/meta").get_json()
+    assert meta["app"]["name"] == "Puck Lab"
+    assert meta["counts"]["current_season_projections"] > 0
+    assert meta["counts"]["draft_prospect_projections"] > 0
+    assert "current" in meta["model"] and "prospect" in meta["model"]
+
+    overview = client.get("/api/overview").get_json()
+    assert len(overview["top_current"]) <= 8
+    assert len(overview["top_prospects"]) <= 8
+    assert overview["leader_metrics"]["prospect_probability"]["auc"] > 0.5
+
+
+def test_current_and_player_endpoints(client):
+    current = client.get("/api/current?page_size=5&sort=projected_ros_points&order=desc").get_json()
+    assert current["total"] == 690
+    assert len(current["rows"]) == 5
+    assert current["rows"][0]["player_name"] == "Connor McDavid"
+    assert current["rows"][0]["projected_ros_points"] >= current["rows"][1]["projected_ros_points"]
+
+    filtered = client.get("/api/current?q=McDavid").get_json()
+    assert filtered["total"] == 1
+    assert filtered["rows"][0]["team"] == "EDM"
+
+    players = client.get("/api/players?q=McDavid&active=1").get_json()
+    assert players["total"] == 1
+    assert players["rows"][0]["player_id"] == 8478402
+
+    detail = client.get("/api/players/8478402").get_json()
+    assert detail["bio"]["player_name"] == "Connor McDavid"
+    assert detail["draft"]["draft_overall_pick"] == 1
+    assert len(detail["seasons"]) >= 10
+    assert detail["linemates"]
+    assert detail["projection"]["projected_ros_points"] > 0
+
+    by_season = client.get("/api/players/8478402?season=2025").get_json()
+    assert by_season["linemate_season"] == 2025
+    assert client.get("/api/players/999999999").status_code == 404
+
+
+def test_prospect_endpoints(client):
+    skaters = client.get("/api/prospects?group=skater&page_size=5").get_json()
+    assert skaters["group"] == "skater"
+    assert skaters["total"] == 191
+    assert len(skaters["rows"]) == 5
+    assert skaters["rows"][0]["skater_prospect_rank"] == 1
+    assert skaters["context"]["top_combine"]
+    assert skaters["context"]["top_ncaa"]
+
+    goalies = client.get("/api/prospects?group=goalie&page_size=5").get_json()
+    assert goalies["group"] == "goalie"
+    assert goalies["total"] == 32
+    assert goalies["rows"][0]["is_goalie_pick"] == 1
+
+    ncaa_filtered = client.get("/api/prospects?group=skater&flag=ncaa").get_json()
+    assert ncaa_filtered["total"] == 10
+    combine_filtered = client.get("/api/prospects?group=skater&flag=combine").get_json()
+    assert combine_filtered["total"] == 47
+
+    detail = client.get("/api/prospects/1").get_json()
+    assert detail["row"]["player_name"] == "Gavin McKenna"
+    assert detail["combine_tests"]
+    assert detail["ncaa_seasons"]
+    assert detail["ncaa_seasons"][0]["team"] == "Penn State"
+    assert client.get("/api/prospects/99999").status_code == 404
+
+
+def test_analysis_team_goalie_and_data_endpoints(client):
+    breakouts = client.get("/api/breakouts").get_json()
+    assert len(breakouts["breakouts"]) == 126
+    assert len(breakouts["rookies"]) == 100
+    assert breakouts["drivers"]
+
+    teams = client.get("/api/teams").get_json()
+    assert len(teams["rows"]) == 32
+    assert teams["leaders"]["x_goals_pct"]["team"]
+    team = client.get("/api/teams/COL").get_json()
+    assert team["selected"]["team"] == "COL"
+    assert team["skaters"]
+    assert team["history"]
+    assert client.get("/api/teams/XXX").status_code == 404
+
+    goalies = client.get("/api/goalies").get_json()
+    assert len(goalies["rows"]) > 50
+    assert "goals_saved_above_expected" in goalies["rows"][0]
+
+    data = client.get("/api/data").get_json()
+    assert data["clean_report"]["checks"]
+    assert data["manifests"]["ncaa"]["files"] == 21
+    assert data["manifests"]["combine"]["files"] == 12
+    assert data["reports"]
+
+
+def test_file_preview_route_and_security(client):
+    report = client.get("/files/reports/prediction_report.md")
+    assert report.status_code == 200
+    assert b"# Prediction Report" in report.data
+
+    if Path("data/clean_report.json").is_file():
+        assert client.get("/files/data/clean_report.json").status_code == 200
+
+    assert client.get("/files/data/nhl.db").status_code == 404
+    assert client.get("/files/reports/../data/nhl.db").status_code == 404
+    assert client.get("/files/reports/%2e%2e/data/nhl.db").status_code == 404
+
+    missing_api = client.get("/api/does-not-exist")
+    assert missing_api.status_code == 404
+    assert missing_api.get_json()["error"] == "Not found"
+
+
+def test_serve_cli_parser():
+    args = build_parser().parse_args(["serve", "--port", "5055", "--host", "127.0.0.1"])
+    assert args.port == 5055
+    assert args.host == "127.0.0.1"
+    assert args.func.__name__ == "run_serve"
+
+
+def test_dashboard_database_is_opened_read_only(app):
+    """The web layer must not mutate the local snapshot."""
+    with sqlite3.connect(DB_PATH) as connection:
+        before = connection.execute(
+            "SELECT COUNT(*) FROM current_season_projections"
+        ).fetchone()[0]
+    client = app.test_client()
+    client.get("/api/current?page_size=1")
+    client.get("/api/overview")
+    with sqlite3.connect(DB_PATH) as connection:
+        after = connection.execute(
+            "SELECT COUNT(*) FROM current_season_projections"
+        ).fetchone()[0]
+    assert before == after

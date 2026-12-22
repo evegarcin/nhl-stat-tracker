@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Puck Lab — NHL Stat Tracker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c1a2e'/%3E%3Ctext x='32' y='43' font-size='27' font-family='Arial' font-weight='700' fill='%2338bdf8' text-anchor='middle'%3EPL%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css?v={{ app_version }}">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">PL</div>
+        <div>
+          <div class="brand-name">Puck Lab</div>
+          <div class="brand-sub">NHL stats &amp; projections</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Main navigation">
+        <div class="nav-label">Explore</div>
+        <a class="nav-item" href="#overview" data-view="overview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Overview</span>
+        </a>
+        <a class="nav-item" href="#current" data-view="current">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
+          <span>Current season</span>
+        </a>
+        <a class="nav-item" href="#prospects" data-view="prospects">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.6l6.3-.7z"/></svg>
+          <span>Draft prospects</span>
+        </a>
+        <a class="nav-item" href="#players" data-view="players">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4.2 4.5-6 8-6s6.5 1.8 8 6"/></svg>
+          <span>Players</span>
+        </a>
+        <div class="nav-label">Analysis</div>
+        <a class="nav-item" href="#breakouts" data-view="breakouts">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+          <span>Breakouts &amp; rookies</span>
+        </a>
+        <a class="nav-item" href="#teams" data-view="teams">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.6-3.2 7.7-8 9-4.8-1.3-8-4.4-8-9V6z"/></svg>
+          <span>Teams</span>
+        </a>
+        <a class="nav-item" href="#goalies" data-view="goalies">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12a4 4 0 018 0"/><path d="M12 8v8"/></svg>
+          <span>Goalies</span>
+        </a>
+        <div class="nav-label">Trust</div>
+        <a class="nav-item" href="#models" data-view="models">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+          <span>Models &amp; validation</span>
+        </a>
+        <a class="nav-item" href="#data" data-view="data">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg>
+          <span>Data &amp; sources</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="sidebar-stat"><span>Database</span><span id="side-db-size">—</span></div>
+        <div class="sidebar-stat"><span>Model build</span><span id="side-model-built">—</span></div>
+        <div class="sidebar-note">Read-only dashboard over local SQLite. Rebuild data with <code>python -m nhl_tracker model</code>.</div>
+        <div class="sidebar-version">v{{ app_version }}</div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn mobile-menu" id="mobile-menu" type="button" aria-label="Open navigation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="page-heading">
+          <h1 id="page-title">Overview</h1>
+          <p id="page-subtitle">Loading the latest snapshot…</p>
+        </div>
+        <div class="top-actions">
+          <div class="global-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            <input id="global-search" type="search" placeholder="Search players…" autocomplete="off" aria-label="Search players">
+            <div class="search-results" id="global-search-results" hidden></div>
+          </div>
+          <div class="freshness" id="freshness" title="Local data snapshot">
+            <span class="dot"></span><span id="freshness-text">Loading…</span>
+          </div>
+        </div>
+      </header>
+
+      <main id="app">
+        <section class="view" id="view-overview" data-view="overview">
+          <div id="overview-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-current" data-view="current" hidden>
+          <div id="current-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-prospects" data-view="prospects" hidden>
+          <div id="prospects-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-players" data-view="players" hidden>
+          <div id="players-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-breakouts" data-view="breakouts" hidden>
+          <div id="breakouts-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-teams" data-view="teams" hidden>
+          <div id="teams-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-goalies" data-view="goalies" hidden>
+          <div id="goalies-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-models" data-view="models" hidden>
+          <div id="models-root" class="view-root"></div>
+        </section>
+        <section class="view" id="view-data" data-view="data" hidden>
+          <div id="data-root" class="view-root"></div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <span>Puck Lab · local NHL Stat Tracker</span>
+        <span>MoneyPuck · NHL.com API · College Hockey News · Topend Sports</span>
+      </footer>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Detail panel">
+    <div class="drawer-head">
+      <div class="drawer-title-wrap">
+        <div class="drawer-eyebrow" id="drawer-eyebrow"></div>
+        <h2 id="drawer-title">Details</h2>
+      </div>
+      <button class="icon-btn" id="drawer-close" type="button" aria-label="Close detail panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <div class="modal-backdrop" id="modal-backdrop" hidden></div>
+  <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+    <div class="modal-head">
+      <h2 id="modal-title">Preview</h2>
+      <div class="modal-head-actions">
+        <a class="btn btn-ghost btn-sm" id="modal-open-link" href="#" target="_blank" rel="noopener">Open raw</a>
+        <button class="icon-btn" id="modal-close" type="button" aria-label="Close preview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js?v={{ app_version }}"></script>
+</body>
+</html>

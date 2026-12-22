@@ -1,6 +1,6 @@
 # Prediction Report — 2026-27 current season & 2026 NHL draft prospects
 
-Generated 2026-12-22 18:49 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
+Generated 2026-12-22 19:01 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
 
 **Data credit:** MoneyPuck.com (season stats, game logs, lines) and NHL.com (draft picks).
 
