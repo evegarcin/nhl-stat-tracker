@@ -14,6 +14,7 @@
     teams: null,
     goalies: null,
     teamAnalysis: null,
+    playoffAnalysis: null,
     data: null,
     modelsRendered: false,
     playerSearchSeed: "",
@@ -43,6 +44,10 @@
     teamanalysis: {
       title: "Team analysis",
       subtitle: "Playoff odds, injury/IR impact, and load-bearing players",
+    },
+    playoffs: {
+      title: "Playoff predictor",
+      subtitle: "Historical playoff performers, series model, and continuously updated title odds",
     },
     teams: {
       title: "Teams",
@@ -481,6 +486,31 @@
 
     const height = bio.height_text || heightText(bio.height_inches);
     const draftText = draft.draft_label || "Undrafted";
+    const draftFrom = draft.amateur_club
+      ? `${draft.amateur_club}${draft.amateur_league ? ` (${draft.amateur_league})` : ""}`
+      : "";
+    const playoffCareer = data.playoff_career || null;
+    const playoffCareerHtml = playoffCareer ? `
+      <div class="detail-section">
+        <h4>Historical playoff performance</h4>
+        <div class="detail-grid">
+          <div class="detail-kv"><div class="k">Playoff GP</div><div class="v">${fmtInt(playoffCareer.playoff_gp)}</div></div>
+          <div class="detail-kv"><div class="k">Playoff seasons</div><div class="v">${fmtInt(playoffCareer.playoff_seasons)}</div></div>
+          ${playoffCareer.player_type === "goalie" ? `
+            <div class="detail-kv"><div class="k">Playoff SV%</div><div class="v">${fmt(playoffCareer.playoff_sv_pct, 4)}</div></div>
+            <div class="detail-kv"><div class="k">Regular SV%</div><div class="v">${fmt(playoffCareer.regular_save_pct, 4)}</div></div>
+            <div class="detail-kv"><div class="k">SV% delta</div><div class="v">${fmtSigned(playoffCareer.sv_pct_delta, 4)}</div></div>
+          ` : `
+            <div class="detail-kv"><div class="k">Goals / Assists</div><div class="v">${fmtInt(playoffCareer.goals)} / ${fmtInt(playoffCareer.assists)}</div></div>
+            <div class="detail-kv"><div class="k">Playoff points</div><div class="v">${fmtInt(playoffCareer.points)}</div></div>
+            <div class="detail-kv"><div class="k">Playoff PPG</div><div class="v">${fmt(playoffCareer.playoff_ppg, 3)}</div></div>
+            <div class="detail-kv"><div class="k">Regular PPG</div><div class="v">${fmt(playoffCareer.regular_ppg, 3)}</div></div>
+            <div class="detail-kv"><div class="k">Playoff delta</div><div class="v ${signClass(playoffCareer.ppg_delta)}">${fmtSigned(playoffCareer.ppg_delta, 3)}</div></div>
+          `}
+          <div class="detail-kv"><div class="k">Clutch score</div><div class="v">${fmtSigned(playoffCareer.clutch_score, 3)}</div></div>
+          <div class="detail-kv"><div class="k">Championships</div><div class="v">${fmtInt(playoffCareer.championships)}</div></div>
+        </div>
+      </div>` : "";
 
     openDrawer(
       `${bio.position || ""} · ${bio.team || ""}`,
@@ -491,7 +521,7 @@
           <img class="player-headshot" src="/api/players/${bio.player_id}/headshot" alt="${esc(bio.player_name)} headshot" loading="lazy" onerror="this.style.display='none'">
           <div>
             <h3>${esc(bio.player_name)}</h3>
-            <div class="dh-sub">${esc(data.bio.position || "")} · ${esc(bio.team || "")} · ${esc(draftText)}</div>
+            <div class="dh-sub">${esc(data.bio.position || "")} · ${esc(bio.team || "")} · ${esc(draftText)}${draftFrom ? ` · from ${esc(draftFrom)}` : ""}</div>
           </div>
         </div>
         <div class="dh-grid">
@@ -500,6 +530,7 @@
           <div class="dh-stat"><span>Size</span><strong>${esc(height)} · ${esc(bio.weight_lbs || "—")} lb</strong></div>
           <div class="dh-stat"><span>Shoots</span><strong>${esc(bio.shoots_catches || "—")}</strong></div>
           <div class="dh-stat"><span>Draft tier</span><strong>${esc(draft.draft_tier || "—")}</strong></div>
+          <div class="dh-stat"><span>Drafted from</span><strong>${esc(draftFrom || "—")}</strong></div>
         </div>
       </div>
 
@@ -518,6 +549,7 @@
       ${injuryNote}
       ${projectionHtml}
       ${impactContextHtml}
+      ${playoffCareerHtml}
 
       <div class="detail-section">
         <h4>Scoring arc</h4>
@@ -573,6 +605,10 @@
   function renderProspectDrawer(data) {
     const row = data.row;
     const pick = data.draft_pick || {};
+    const current = data.current_player || null;
+    const currentTeam = current ? current.team : row.current_team;
+    const fromClub = row.amateur_club || pick.amateur_club;
+    const fromLeague = row.draft_league || row.amateur_league || pick.amateur_league;
     const isGoalie = Number(row.is_goalie_pick) === 1;
     const ncaa = data.ncaa_seasons || [];
     const combine = data.combine_tests || [];
@@ -626,13 +662,15 @@
       `
       <div class="detail-hero">
         <h3>${esc(row.player_name)}</h3>
-        <div class="dh-sub">${esc(row.position_code || "")} · ${esc(row.country_code || "")} · ${esc(row.amateur_league || "")}${row.league_group ? ` (${esc(row.league_group)})` : ""} · drafted by ${esc(row.team_abbrev || "—")}</div>
+        <div class="dh-sub">${esc(row.position_code || "")} · ${esc(row.country_code || "")} · Now: ${esc(currentTeam ? `${currentTeam} (NHL)` : "not yet in NHL")} · Drafted from ${esc(fromClub || "—")}${fromLeague ? ` (${esc(fromLeague)})` : ""} · drafted by ${esc(row.team_abbrev || "—")}</div>
         <div class="dh-grid">
           <div class="dh-stat"><span>Pick</span><strong>R${esc(row.round)} · #${esc(row.overall_pick)}</strong></div>
+          <div class="dh-stat"><span>Now</span><strong>${esc(currentTeam ? `${currentTeam}${current && current.games_played_to_date ? ` · ${fmtInt(current.games_played_to_date)} GP` : " (NHL)"}` : "Not in NHL")}</strong></div>
+          <div class="dh-stat"><span>Drafted from</span><strong>${esc(fromClub || "—")}</strong></div>
+          <div class="dh-stat"><span>Draft league</span><strong>${esc(fromLeague || "—")}</strong></div>
           <div class="dh-stat"><span>Height</span><strong>${esc(heightText(row.height_inches))}</strong></div>
           <div class="dh-stat"><span>Weight</span><strong>${esc(row.weight_lbs || "—")} lb</strong></div>
-          <div class="dh-stat"><span>Amateur club</span><strong>${esc(pick.amateur_club || "—")}</strong></div>
-          <div class="dh-stat"><span>NHL team</span><strong>${esc(pick.team_name || row.team_abbrev || "—")}</strong></div>
+          <div class="dh-stat"><span>Drafted by</span><strong>${esc(pick.team_name || row.team_abbrev || "—")}</strong></div>
         </div>
       </div>
 
@@ -723,6 +761,8 @@
     ], { height: 190, tickFormat: (v) => `${(v * 100).toFixed(0)}%`, ariaLabel: `${team} xG% and Corsi% history` });
 
     const playoff = data.playoff || null;
+    const teamTitle = data.title || null;
+    const teamPlayoffHistory = data.playoff_history || [];
     const injuries = data.injuries || [];
     const impactPlayers = data.impact_players || [];
     const asOf = playoff && playoff.as_of_date
@@ -740,6 +780,31 @@
           <div class="detail-kv"><div class="k">5v5 xG%</div><div class="v">${fmtPct(playoff.team_xg_pct, 1)}</div></div>
           <div class="detail-kv"><div class="k">Top scorer</div><div class="v">${esc(playoff.top_scorer || "—")}</div></div>
           <div class="detail-kv"><div class="k">Load-bearing</div><div class="v">${esc(playoff.load_bearing_player || "—")}</div></div>
+          ${teamTitle ? `
+            <div class="detail-kv"><div class="k">Conference title</div><div class="v">${fmtPct(teamTitle.conference_odds, 1)}</div></div>
+            <div class="detail-kv"><div class="k">Finals odds</div><div class="v">${fmtPct(teamTitle.finals_odds, 1)}</div></div>
+            <div class="detail-kv"><div class="k">Title odds</div><div class="v">${fmtPct(teamTitle.title_odds, 1)}</div></div>
+            <div class="detail-kv"><div class="k">Prior playoff GP</div><div class="v">${fmt(teamTitle.prior_playoff_gp, 1)}</div></div>
+          ` : ""}
+        </div>
+      </div>` : "";
+    const historyHtml = teamPlayoffHistory.length ? `
+      <div class="detail-section">
+        <h4>Recent playoff history</h4>
+        <div class="detail-card">
+          <div class="table-wrap">
+            <table class="data compact">
+              <thead><tr><th>Season</th><th class="right">Series won</th><th class="right">GP</th><th class="right">W–L</th><th>Result</th></tr></thead>
+              <tbody>${teamPlayoffHistory.map((h) => `
+                <tr>
+                  <td class="strong nowrap">${esc(h.season_label)}</td>
+                  <td class="right">${fmtInt(h.series_won)} / ${fmtInt(h.series_played)}</td>
+                  <td class="right">${fmtInt(h.playoff_gp)}</td>
+                  <td class="right">${fmtInt(h.playoff_wins)}–${fmtInt(h.playoff_losses)}</td>
+                  <td>${Number(h.champion) === 1 ? badge("Champion", "green") : h.series_won > 0 ? `Won ${h.series_won} series` : "—"}</td>
+                </tr>`).join("")}</tbody>
+            </table>
+          </div>
         </div>
       </div>` : "";
     const injuryHtml = injuries.length ? `
@@ -813,6 +878,7 @@
       </div>
 
       ${playoffHtml}
+      ${historyHtml}
       ${injuryHtml}
       ${impactHtml}
 
@@ -929,7 +995,7 @@
         <span class="rank-num">${idx + 1}</span>
         <div class="mini-main">
           <button class="mini-name" data-prospect-pick="${p.overall_pick}">${esc(p.player_name)}</button>
-          <div class="mini-sub">Pick #${p.overall_pick} · ${esc(p.position_code)} · ${esc(p.amateur_league || "—")}</div>
+          <div class="mini-sub">Pick #${p.overall_pick} · ${esc(p.position_code)} · Now: ${esc(p.current_team ? `${p.current_team} (NHL)` : "not yet in NHL")} · Drafted from: ${esc(p.amateur_club ? `${p.amateur_club} (${p.amateur_league || "—"})` : p.amateur_league || "—")}</div>
         </div>
         <div class="mini-stat"><strong>${fmtPct(p.p_nhl_regular_100gp, 0)}</strong><span>${fmt(p.expected_career_ppg_unconditional, 2)} uncond. PPG</span></div>
       </div>`).join("");
@@ -1438,7 +1504,7 @@
           <span class="rank-num">${idx + 1}</span>
           <div class="mini-main">
             <button class="mini-name" data-prospect-pick="${r.overall_pick}">${esc(r.player_name)}</button>
-            <div class="mini-sub">Pick #${r.overall_pick} · ${esc(r.position_code)} · ${esc(r.amateur_league || "—")}</div>
+            <div class="mini-sub">Pick #${r.overall_pick} · ${esc(r.position_code)} · Now: ${esc(r.current_team ? `${r.current_team} (NHL)` : "not yet in NHL")} · From: ${esc(r.amateur_club ? `${r.amateur_club} (${r.draft_league || r.amateur_league || "—"})` : r.draft_league || r.amateur_league || "—")}</div>
           </div>
           <div class="mini-stat"><strong>${fmtPct(r.p_nhl_regular_100gp, 0)}</strong><span>${fmt(r.expected_career_ppg_unconditional, 2)} uncond. PPG</span></div>
         </div>`).join("");
@@ -1447,7 +1513,7 @@
           <span class="rank-num">${idx + 1}</span>
           <div class="mini-main">
             <button class="mini-name" data-prospect-pick="${r.overall_pick}">${esc(r.player_name)}</button>
-            <div class="mini-sub">Pick #${r.overall_pick} · ${esc(r.country_code || "—")} · ${esc(r.amateur_league || "—")}</div>
+            <div class="mini-sub">Pick #${r.overall_pick} · ${esc(r.country_code || "—")} · Now: ${esc(r.current_team ? `${r.current_team} (NHL)` : "not yet in NHL")}</div>
           </div>
           <div class="mini-stat"><strong>${fmtPct(r.p_goalie_50gp, 0)}</strong><span>P(50+ GP)</span></div>
         </div>`).join("");
@@ -1574,6 +1640,12 @@
     const start = data.total ? (data.page - 1) * data.page_size + 1 : 0;
     const end = Math.min(data.total, data.page * data.page_size);
 
+    const nowCell = (r) => r.current_team
+      ? `<span class="strong">${esc(r.current_team)}</span><div class="small muted">${r.current_games_played ? `${fmtInt(r.current_games_played)} GP` : "NHL"}</div>`
+      : `<span class="faint">Not in NHL</span>`;
+    const fromCell = (r) => (r.amateur_club || r.draft_league || r.amateur_league)
+      ? `${esc(r.amateur_club || r.amateur_league || "—")}<div class="small muted">${esc(r.draft_league || r.amateur_league || "")}</div>`
+      : `<span class="faint">—</span>`;
     const rowsHtml = data.rows.map((r, idx) => {
       if (isGoalie) {
         return `
@@ -1583,7 +1655,8 @@
             <td><button class="player-link" data-prospect-pick="${r.overall_pick}">${esc(r.player_name)}</button></td>
             <td>${esc(r.position_code)}</td>
             <td>${esc(r.country_code || "—")}</td>
-            <td class="small muted">${esc(r.amateur_league || "—")}</td>
+            <td>${nowCell(r)}</td>
+            <td>${fromCell(r)}</td>
             <td class="right strong">${fmtPct(r.p_goalie_50gp, 1)}</td>
             <td class="right">${Number(r.combine_any_perf_top10) === 1 ? fmt(r.combine_perf_score, 3) : "—"}</td>
             <td class="right">${fmtInt(r.combine_perf_top10_count)}</td>
@@ -1602,7 +1675,8 @@
           <td><button class="player-link" data-prospect-pick="${r.overall_pick}">${esc(r.player_name)}</button></td>
           <td>${esc(r.position_code)}</td>
           <td>${esc(r.country_code || "—")}</td>
-          <td class="small muted">${esc(r.amateur_league || "—")}</td>
+          <td>${nowCell(r)}</td>
+          <td>${fromCell(r)}</td>
           <td class="right">${probCell(r.p_nhl_regular_100gp)}</td>
           <td class="right"><span class="strong">${fmt(r.projected_career_ppg_if_regular, 2)}</span><div class="small muted">${fmt(r.projected_career_ppg_pi80_low, 2)}–${fmt(r.projected_career_ppg_pi80_high, 2)}</div></td>
           <td class="right strong">${fmt(r.expected_career_ppg_unconditional, 3)}</td>
@@ -1616,7 +1690,7 @@
       headers = `
         <th>#</th>
         ${sortableTh("Pick", "overall_pick", q.sort, q.order)}
-        <th>Player</th><th>Pos</th><th>Country</th><th>League</th>
+        <th>Player</th><th>Pos</th><th>Country</th><th>Now</th><th>Drafted from</th>
         ${sortableTh("P(50+ GP)", "p_goalie_50gp", q.sort, q.order, "right")}
         ${sortableTh("Combine score", "combine_perf_score", q.sort, q.order, "right")}
         <th class="right">Top-10 tests</th>`;
@@ -1624,7 +1698,7 @@
       headers = `
         <th>#</th>
         ${sortableTh("Pick", "overall_pick", q.sort, q.order)}
-        <th>Player</th><th>Pos</th><th>Country</th><th>League</th>
+        <th>Player</th><th>Pos</th><th>Country</th><th>Now</th><th>Drafted from</th>
         ${sortableTh("P(regular)", "p_nhl_regular_100gp", q.sort, q.order, "right")}
         ${sortableTh("PPG if regular", "projected_career_ppg_if_regular", q.sort, q.order, "right")}
         ${sortableTh("Uncond. PPG", "expected_career_ppg_unconditional", q.sort, q.order, "right")}
@@ -3053,6 +3127,380 @@
     });
   }
 
+  // ---------- Playoff predictor ----------
+  function initPlayoffShell() {
+    const tab = state.playoffAnalysis.tab || "overview";
+    $("#playoffs-root").innerHTML = `
+      <div class="view-tabs" id="playoff-tabs">
+        <button type="button" data-pf-tab="overview" class="${tab === "overview" ? "active" : ""}">Overview</button>
+        <button type="button" data-pf-tab="title" class="${tab === "title" ? "active" : ""}">Title odds</button>
+        <button type="button" data-pf-tab="performers" class="${tab === "performers" ? "active" : ""}">Playoff performers</button>
+      </div>
+      <div class="tab-panel" id="pf-panel-overview" ${tab === "overview" ? "" : "hidden"}>
+        <div id="pf-overview-content">${loadingHtml("Loading playoff predictor…")}</div>
+      </div>
+      <div class="tab-panel" id="pf-panel-title" ${tab === "title" ? "" : "hidden"}>
+        <div class="toolbar">
+          <div class="field">
+            <label for="pf-conf">Conference</label>
+            <select id="pf-conf"><option value="">All conferences</option><option value="E">Eastern</option><option value="W">Western</option></select>
+          </div>
+          <div class="field grow">
+            <label for="pf-q">Search team</label>
+            <input id="pf-q" type="search" placeholder="Team…" autocomplete="off">
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head bordered">
+            <div><div class="card-title">Title odds</div><div class="card-sub" id="pf-title-sub"></div></div>
+          </div>
+          <div id="pf-title-table">${loadingHtml("Loading title odds…")}</div>
+        </div>
+      </div>
+      <div class="tab-panel" id="pf-panel-performers" ${tab === "performers" ? "" : "hidden"}>
+        <div class="context-note" style="margin-bottom:14px">
+          <span class="note-icon">i</span>
+          <span><strong>Historical playoff performers.</strong> Skaters compare playoff points/GP to regular-season points/GP in the same season; goalies compare playoff save% to regular-season save%. Clutch scores are shrunk for playoff games played. The series model uses the validated prior-playoff-experience signal; individual clutch deltas are shown for scouting context.</span>
+        </div>
+        <div class="toolbar">
+          <div class="field" style="min-width:auto">
+            <label>Group</label>
+            <div class="segmented" id="pf-type">
+              <button type="button" data-pf-type="skater" class="active">Skaters</button>
+              <button type="button" data-pf-type="goalie">Goalies</button>
+            </div>
+          </div>
+          <div class="field grow">
+            <label for="pf-player-q">Search player</label>
+            <input id="pf-player-q" type="search" placeholder="Name…" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="pf-team">Last team</label>
+            <select id="pf-team" data-placeholder="All teams"><option value="">All teams</option></select>
+          </div>
+          <div class="field" style="min-width:90px">
+            <label for="pf-size">Rows</label>
+            <select id="pf-size"><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
+          </div>
+          <button class="btn btn-ghost" type="button" id="pf-reset">Reset</button>
+        </div>
+        <div class="card">
+          <div id="pf-performer-table">${loadingHtml("Loading playoff performers…")}</div>
+          <div class="table-footer" id="pf-performer-footer"></div>
+        </div>
+      </div>
+    `;
+    $$("#playoff-tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => setPlayoffTab(btn.dataset.pfTab));
+    });
+    const pq = state.playoffAnalysis.titleQuery;
+    const conf = $("#pf-conf");
+    const search = $("#pf-q");
+    conf.value = pq.conference || "";
+    search.value = pq.q || "";
+    conf.addEventListener("change", () => { pq.conference = conf.value; renderPlayoffTitleTable(state.playoffAnalysis.data); });
+    search.addEventListener("input", debounce(() => { pq.q = search.value.trim(); renderPlayoffTitleTable(state.playoffAnalysis.data); }, 180));
+
+    const iq = state.playoffAnalysis.performerQuery;
+    const qInput = $("#pf-player-q");
+    qInput.value = iq.q || "";
+    qInput.addEventListener("input", debounce(() => { iq.q = qInput.value.trim(); iq.page = 1; fetchPlayoffPerformers(); }, 250));
+    $$("#pf-type button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (iq.type === btn.dataset.pfType) return;
+        iq.type = btn.dataset.pfType;
+        iq.q = "";
+        iq.team = "";
+        iq.page = 1;
+        iq.sort = "clutch_score";
+        iq.order = "desc";
+        qInput.value = "";
+        $$("#pf-type button").forEach((b) => b.classList.toggle("active", b.dataset.pfType === iq.type));
+        fetchPlayoffPerformers();
+      });
+    });
+    $("#pf-team").addEventListener("change", (e) => { iq.team = e.target.value; iq.page = 1; fetchPlayoffPerformers(); });
+    $("#pf-size").value = String(iq.page_size || 25);
+    $("#pf-size").addEventListener("change", (e) => { iq.page_size = parseInt(e.target.value, 10) || 25; iq.page = 1; fetchPlayoffPerformers(); });
+    $("#pf-reset").addEventListener("click", () => {
+      Object.assign(iq, { q: "", team: "", page: 1, page_size: 25, sort: "clutch_score", order: "desc" });
+      qInput.value = "";
+      $("#pf-team").value = "";
+      $("#pf-size").value = "25";
+      fetchPlayoffPerformers();
+    });
+  }
+
+  function setPlayoffTab(tab) {
+    state.playoffAnalysis.tab = tab;
+    $$("#playoff-tabs button").forEach((btn) => btn.classList.toggle("active", btn.dataset.pfTab === tab));
+    $("#pf-panel-overview").hidden = tab !== "overview";
+    $("#pf-panel-title").hidden = tab !== "title";
+    $("#pf-panel-performers").hidden = tab !== "performers";
+    refreshPlayoffTab();
+  }
+
+  async function refreshPlayoffTab() {
+    const tab = state.playoffAnalysis.tab || "overview";
+    if (tab === "overview") await fetchPlayoffOverview();
+    else if (tab === "title") await fetchPlayoffTitleData();
+    else await fetchPlayoffPerformers();
+  }
+
+  async function fetchPlayoffPredictorData() {
+    if (state.playoffAnalysis.data) return state.playoffAnalysis.data;
+    const data = await api("/api/playoff-predictor");
+    state.playoffAnalysis.data = data;
+    return data;
+  }
+
+  async function fetchPlayoffOverview() {
+    const container = $("#pf-overview-content");
+    if (!container) return;
+    container.innerHTML = loadingHtml("Loading playoff predictor…");
+    try {
+      const data = await fetchPlayoffPredictorData();
+      renderPlayoffOverview(container, data);
+    } catch (err) {
+      container.innerHTML = errorHtml(err.message);
+    }
+  }
+
+  function renderPlayoffOverview(container, data) {
+    const rows = data.title_odds || [];
+    const summary = data.summary || {};
+    const model = data.model || {};
+    const validation = model.validation || {};
+    const selected = validation[model.selected_model] || {};
+    const favorite = rows[0];
+    const recent = data.recent_champions || [];
+    const topSkaters = data.top_skaters || [];
+    const seasons = summary.historical_seasons || [];
+    const seasonRange = seasons.length ? `${seasons[0]}–${seasons[seasons.length - 1]}` : "—";
+    const topRows = rows.slice(0, 8).map((r, idx) => `
+      <tr class="clickable" data-team-code="${esc(r.team)}">
+        <td class="faint">${idx + 1}</td>
+        <td><span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span></td>
+        <td>${esc(r.conference || "")}</td>
+        <td class="right">${fmtPct(r.playoff_odds, 1)}</td>
+        <td class="right">${fmtPct(r.finals_odds, 1)}</td>
+        <td class="right strong">${fmtPct(r.title_odds, 1)}</td>
+      </tr>`).join("");
+    const performerRows = topSkaters.slice(0, 8).map((pl, idx) => `
+      <div class="mini-row">
+        <span class="rank-num">${idx + 1}</span>
+        <div class="mini-main">
+          ${Number(pl.has_profile) === 1 ? `<button class="mini-name" data-player-id="${pl.player_id}">${esc(pl.player_name)}</button>` : `<span class="strong">${esc(pl.player_name)}</span>`}
+          <div class="mini-sub">${esc(pl.last_team || "—")} · ${esc(pl.position || "")} · ${fmtInt(pl.playoff_gp)} playoff GP · ${fmt(pl.playoff_ppg, 3)} PPG</div>
+        </div>
+        <div class="mini-stat"><strong class="${signClass(pl.ppg_delta)}">${fmtSigned(pl.ppg_delta, 3)}</strong><span>PPG vs reg.</span></div>
+      </div>`).join("");
+    container.innerHTML = `
+      <div class="context-note" style="margin-bottom:14px">
+        <span class="note-icon">i</span>
+        <span><strong>Continuously updated title odds.</strong> Remaining games use the Team-analysis simulation with current injuries; the seeded best-of-7 bracket uses the historical series model (${esc(model.selected_model || "—")}): regular-season 5v5 xG plus prior playoff experience. Historical windows: ${esc(seasonRange)} · ${fmtInt(summary.historical_series)} series.</span>
+      </div>
+      <div class="overview-stats four">
+        <div class="overview-stat"><span>Title favorite</span><strong>${favorite ? esc(favorite.team) : "—"}</strong><small>${favorite ? `${fmtPct(favorite.title_odds, 1)} title · ${fmtPct(favorite.finals_odds, 1)} finals` : ""}</small></div>
+        <div class="overview-stat"><span>Series model holdout</span><strong>${selected.holdout_brier != null ? fmt(selected.holdout_brier, 3) : "—"}</strong><small>Brier · AUC ${selected.holdout_auc != null ? fmt(selected.holdout_auc, 3) : "—"} · n=${fmtInt(selected.holdout_n)}</small></div>
+        <div class="overview-stat"><span>Historical series</span><strong>${fmtInt(summary.historical_series)}</strong><small>${esc(seasonRange)} playoffs</small></div>
+        <div class="overview-stat"><span>Historical performers</span><strong>${fmtInt(summary.historical_player_career_rows)}</strong><small>career playoff profiles</small></div>
+      </div>
+      <div class="overview-grid">
+        <div class="card">
+          <div class="card-head bordered">
+            <div><div class="card-title">Title odds leaders</div><div class="card-sub">Projected Stanley Cup probability</div></div>
+            <button class="btn btn-sm" type="button" data-pf-open="title">Full table</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data compact">
+              <thead><tr><th>#</th><th>Team</th><th>Conf</th><th class="right">Playoff odds</th><th class="right">Finals</th><th class="right">Title</th></tr></thead>
+              <tbody>${topRows || `<tr><td colspan="6"><div class="empty-state">No title odds available.</div></td></tr>`}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head bordered">
+            <div><div class="card-title">Top playoff performers</div><div class="card-sub">Skater playoff PPG vs regular-season PPG</div></div>
+            <button class="btn btn-sm" type="button" data-pf-open="performers">All performers</button>
+          </div>
+          <div class="mini-list">${performerRows || `<div class="empty-state">No historical playoff performers yet.</div>`}</div>
+        </div>
+      </div>
+      <div class="overview-check">
+        <div class="overview-check-copy">
+          <div class="card-title">Recent champions &amp; model check</div>
+          <p>${recent.length ? recent.slice(0, 6).map((c) => `${esc(c.season_label)} ${esc(c.team)}`).join(" · ") : "No champions cached."}</p>
+          <p style="margin-top:3px">The historical series model selected <strong>${esc(model.selected_model || "—")}</strong> (${(model.features || []).map(esc).join(", ")}) on a time-holdout validation. Title odds recompute whenever games, standings, or injuries update.</p>
+        </div>
+        <div class="check-metrics">
+          <div><span>Playoff teams</span><strong>${fmtInt(rows.filter((r) => Number(r.playoff_odds) >= 0.5).length)}+</strong></div>
+          <div><span>Model holdout</span><strong>${selected.holdout_brier != null ? `Brier ${fmt(selected.holdout_brier, 3)}` : "—"}</strong></div>
+        </div>
+        <button class="btn btn-sm" type="button" data-pf-open="performers">Playoff performers</button>
+      </div>`;
+    $$("#pf-overview-content [data-pf-open]").forEach((btn) => {
+      btn.addEventListener("click", () => setPlayoffTab(btn.dataset.pfOpen));
+    });
+  }
+
+  async function fetchPlayoffTitleData() {
+    const container = $("#pf-title-table");
+    if (!container) return;
+    container.innerHTML = loadingHtml("Loading title odds…");
+    try {
+      const data = await fetchPlayoffPredictorData();
+      renderPlayoffTitleTable(data);
+    } catch (err) {
+      container.innerHTML = errorHtml(err.message);
+    }
+  }
+
+  function renderPlayoffTitleTable(data) {
+    const container = $("#pf-title-table");
+    if (!container || !data) return;
+    const q = state.playoffAnalysis.titleQuery;
+    const rows = (data.title_odds || []).filter((r) => {
+      if (q.conference && r.conference !== q.conference) return false;
+      if (q.q) {
+        const needle = q.q.toLowerCase();
+        return `${r.team || ""} ${r.team_name || ""}`.toLowerCase().includes(needle);
+      }
+      return true;
+    });
+    const sub = $("#pf-title-sub");
+    if (sub) {
+      const summary = data.summary || {};
+      sub.textContent = `${rows.length} teams · refreshed ${summary.built_at_utc ? fmtUtc(summary.built_at_utc) : "latest"} · current injuries included`;
+    }
+    const columns = [
+      { key: "power_rank", label: "#", align: "right", render: (r) => fmtInt(r.power_rank) },
+      { key: "team", label: "Team", render: (r) => `<span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span>` },
+      { key: "conference", label: "Conf" },
+      { key: "playoff_odds", label: "Playoff odds", align: "right", render: (r) => probCell(r.playoff_odds) },
+      { key: "conference_odds", label: "Conference title", align: "right", render: (r) => fmtPct(r.conference_odds, 1) },
+      { key: "finals_odds", label: "Finals", align: "right", render: (r) => fmtPct(r.finals_odds, 1) },
+      { key: "title_odds", label: "Title", align: "right", render: (r) => `<span class="strong">${fmtPct(r.title_odds, 1)}</span>` },
+      { key: "prior_playoff_gp", label: "Prior playoff GP", align: "right", render: (r) => fmt(r.prior_playoff_gp, 1) },
+      { key: "prior_playoff_clutch", label: "Playoff clutch", align: "right", render: (r) => fmtSigned(r.prior_playoff_clutch, 3) },
+      { key: "goalie_prior_delta", label: "Goalie delta", align: "right", render: (r) => fmtSigned(r.goalie_prior_delta, 4) },
+      { key: "points", label: "Points", align: "right", render: (r) => fmtInt(r.points) },
+    ];
+    container.innerHTML = clientTable(rows, columns, q.sort, {
+      rowClass: () => "clickable",
+      rowAttrs: (r) => `data-team-code="${esc(r.team)}"`,
+      emptyText: "No teams match these filters.",
+    });
+    $$("#pf-title-table th[data-csort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.csort;
+        if (q.sort.key === key) q.sort.order = q.sort.order === "asc" ? "desc" : "asc";
+        else { q.sort.key = key; q.sort.order = defaultOrderFor(key); }
+        renderPlayoffTitleTable(data);
+      });
+    });
+  }
+
+  async function fetchPlayoffPerformers() {
+    const container = $("#pf-performer-table");
+    if (!container) return;
+    const q = state.playoffAnalysis.performerQuery;
+    container.innerHTML = loadingHtml("Loading playoff performers…");
+    try {
+      const data = await api("/api/playoff-performers", q);
+      state.playoffAnalysis.performerData = data;
+      setSelectOptions($("#pf-team"), data.filters.teams, q.team);
+      renderPlayoffPerformers(data);
+    } catch (err) {
+      container.innerHTML = errorHtml(err.message);
+    }
+  }
+
+  function renderPlayoffPerformers(data) {
+    const q = state.playoffAnalysis.performerQuery;
+    const isGoalie = data.type === "goalie";
+    const start = data.total ? (data.page - 1) * data.page_size + 1 : 0;
+    const end = Math.min(data.total, data.page * data.page_size);
+    const nameCell = (r) => Number(r.has_profile) === 1
+      ? `<button class="player-link" data-player-id="${r.player_id}">${esc(r.player_name)}</button>`
+      : `<span class="strong">${esc(r.player_name)}</span>`;
+    const rows = data.rows.map((r, idx) => isGoalie ? `
+      <tr${Number(r.has_profile) === 1 ? ` data-player-id="${r.player_id}" class="clickable"` : ""}>
+        <td class="faint">${start + idx}</td>
+        <td>${nameCell(r)}</td>
+        <td>${teamChip(r.last_team || "—", true)}</td>
+        <td class="right">${fmtInt(r.playoff_gp)}</td>
+        <td class="right">${fmtInt(r.playoff_seasons)}</td>
+        <td class="right">${fmt(r.playoff_sv_pct, 4)}</td>
+        <td class="right">${fmt(r.regular_save_pct, 4)}</td>
+        <td class="right ${signClass(r.sv_pct_delta)}">${fmtSigned(r.sv_pct_delta, 4)}</td>
+        <td class="right">${fmtSigned(r.clutch_score, 4)}</td>
+        <td class="right">${fmtInt(r.championships)}</td>
+      </tr>` : `
+      <tr${Number(r.has_profile) === 1 ? ` data-player-id="${r.player_id}" class="clickable"` : ""}>
+        <td class="faint">${start + idx}</td>
+        <td>${nameCell(r)}</td>
+        <td>${teamChip(r.last_team || "—", true)}</td>
+        <td>${esc(r.position || "—")}</td>
+        <td class="right">${fmtInt(r.playoff_gp)}</td>
+        <td class="right">${fmtInt(r.playoff_seasons)}</td>
+        <td class="right">${fmtInt(r.goals)}</td>
+        <td class="right">${fmtInt(r.assists)}</td>
+        <td class="right strong">${fmtInt(r.points)}</td>
+        <td class="right">${fmt(r.playoff_ppg, 3)}</td>
+        <td class="right">${fmt(r.regular_ppg, 3)}</td>
+        <td class="right ${signClass(r.ppg_delta)}">${fmtSigned(r.ppg_delta, 3)}</td>
+        <td class="right">${fmtSigned(r.clutch_score, 3)}</td>
+        <td class="right">${fmtInt(r.championships)}</td>
+      </tr>`).join("");
+    const headers = isGoalie ? `
+      <th>#</th>${sortableTh("Player", "player_name", q.sort, q.order)}${sortableTh("Last team", "last_team", q.sort, q.order)}
+      ${sortableTh("GP", "playoff_gp", q.sort, q.order, "right")}<th class="right">Seasons</th>
+      ${sortableTh("Playoff SV%", "playoff_sv_pct", q.sort, q.order, "right")}<th class="right">Reg SV%</th>
+      ${sortableTh("SV% delta", "sv_pct_delta", q.sort, q.order, "right")}${sortableTh("Clutch", "clutch_score", q.sort, q.order, "right")}
+      ${sortableTh("Cups", "championships", q.sort, q.order, "right")}` : `
+      <th>#</th>${sortableTh("Player", "player_name", q.sort, q.order)}${sortableTh("Last team", "last_team", q.sort, q.order)}<th>Pos</th>
+      ${sortableTh("GP", "playoff_gp", q.sort, q.order, "right")}<th class="right">Seasons</th>
+      ${sortableTh("G", "goals", q.sort, q.order, "right")}<th class="right">A</th>${sortableTh("Pts", "points", q.sort, q.order, "right")}
+      ${sortableTh("PPG", "playoff_ppg", q.sort, q.order, "right")}<th class="right">Reg PPG</th>
+      ${sortableTh("Delta", "ppg_delta", q.sort, q.order, "right")}${sortableTh("Clutch", "clutch_score", q.sort, q.order, "right")}
+      ${sortableTh("Cups", "championships", q.sort, q.order, "right")}`;
+    const container = $("#pf-performer-table");
+    container.innerHTML = data.rows.length ? `
+      <div class="table-wrap">
+        <table class="data compact">
+          <thead><tr>${headers}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>` : `<div class="empty-state"><strong>No performers match these filters</strong><span>Try a different search or team.</span></div>`;
+    $$("#pf-performer-table th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (q.sort === key) q.order = q.order === "asc" ? "desc" : "asc";
+        else { q.sort = key; q.order = defaultOrderFor(key); }
+        q.page = 1;
+        fetchPlayoffPerformers();
+      });
+    });
+    const footer = $("#pf-performer-footer");
+    footer.innerHTML = `
+      <span>Showing ${fmtInt(start)}–${fmtInt(end)} of ${fmtInt(data.total)} ${isGoalie ? "goalies" : "skaters"}</span>
+      <div class="pagination">
+        <button class="btn btn-sm" data-pf-page="${data.page - 2}" ${data.page <= 1 ? "disabled" : ""}>Previous</button>
+        <span>Page ${data.page} of ${data.pages}</span>
+        <button class="btn btn-sm" data-pf-page="${data.page}" ${data.page >= data.pages ? "disabled" : ""}>Next</button>
+      </div>`;
+    $$("#pf-performer-footer [data-pf-page]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const page = parseInt(btn.dataset.pfPage, 10) + 1;
+        if (page >= 1 && page <= data.pages) {
+          q.page = page;
+          fetchPlayoffPerformers();
+        }
+      });
+    });
+  }
+
   // ---------- Models & validation ----------
   function metricCard(label, value, sub = "") {
     return `
@@ -3590,6 +4038,13 @@
         notes: "Fetched lazily one request at a time and stored under data/raw/headshots/; served locally by /api/players/<id>/headshot.",
       },
       {
+        title: "Historical playoff data",
+        sub: "NHL official playoff brackets and club playoff skater/goalie stats",
+        url: "https://api-web.nhle.com/v1/playoff-bracket/2026",
+        manifest: manifests.playoffs,
+        notes: "Cached 2016–2025 playoff brackets and team stats power performer history and the series winner model; title odds refresh continuously from current team/standings/injury data.",
+      },
+      {
         title: "NHL Scouting Combine",
         sub: "Topend Sports 2008–2018 top-10 lists + official NHL 2026 results PDF",
         url: source.combine_2026_source || "https://topendsports.com/sport/icehockey/nhl-combine-results-2018.htm",
@@ -3628,6 +4083,11 @@
       team_playoff_odds: "Team playoff odds",
       team_player_impact: "Load-bearing player rows",
       team_injuries: "Injury / IR rows",
+      playoff_series: "Playoff series",
+      playoff_team_seasons: "Playoff team seasons",
+      playoff_player_seasons: "Playoff player seasons",
+      playoff_player_career: "Playoff performer careers",
+      playoff_title_odds: "Playoff title odds",
     };
     const tableCounts = Object.entries(countLabels).map(([key, label]) => `
       <div class="stat-box">
@@ -4016,6 +4476,20 @@
       return;
     }
 
+    if (view === "playoffs") {
+      if (!state.playoffAnalysis) {
+        state.playoffAnalysis = {
+          tab: "overview",
+          data: null,
+          titleQuery: { conference: "", q: "", sort: { key: "title_odds", order: "desc" } },
+          performerQuery: { type: "skater", q: "", team: "", page: 1, page_size: 25, sort: "clutch_score", order: "desc" },
+        };
+        initPlayoffShell();
+      }
+      await refreshPlayoffTab();
+      return;
+    }
+
     if (view === "models") {
       if (!state.meta) {
         $("#models-root").innerHTML = loadingHtml("Loading model validation…");
@@ -4134,6 +4608,7 @@
     const initial = {
       model: state.meta && state.meta.model ? state.meta.model.built_at : null,
       team: state.meta && state.meta.team_analysis ? state.meta.team_analysis.built_at_utc : null,
+      playoff: state.meta && state.meta.playoff_analysis ? state.meta.playoff_analysis.built_at_utc : null,
     };
     let polling = null;
     const stopPolling = () => {
@@ -4199,9 +4674,11 @@
         const meta = await api("/api/meta");
         const nextModel = meta.model && meta.model.built_at;
         const nextTeam = meta.team_analysis && meta.team_analysis.built_at_utc;
-        if ((initial.model && nextModel && nextModel !== initial.model) || (initial.team && nextTeam && nextTeam !== initial.team)) {
+        const nextPlayoff = meta.playoff_analysis && meta.playoff_analysis.built_at_utc;
+        if ((initial.model && nextModel && nextModel !== initial.model) || (initial.team && nextTeam && nextTeam !== initial.team) || (initial.playoff && nextPlayoff && nextPlayoff !== initial.playoff)) {
           initial.model = nextModel;
           initial.team = nextTeam;
+          initial.playoff = nextPlayoff;
           if (!document.body.classList.contains("drawer-open") && !document.body.classList.contains("modal-open")) {
             toast("New data available — refreshing");
             setTimeout(() => location.reload(), 900);

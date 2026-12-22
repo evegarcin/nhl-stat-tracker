@@ -2,7 +2,7 @@
 
 A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/data.htm) season and game-log data and [NHL.com](https://www.nhl.com/) draft data into a clean SQLite database and calibrated projections for fantasy-hockey research: player career arcs, teammate context, draft pedigree, breakouts, rookie-season comparisons, current-season projections, and draft-prospect projections.
 
-**Built in chunks. Chunks 1–4 plus the dashboard, team analysis, and live updates are complete:**
+**Built in chunks. Chunks 1–7 are complete:**
 
 1. **Chunk 1 — MoneyPuck pipeline:** scrape, clean, validate, and load season-level skater/goalie/team/line data.
 2. **Chunk 2 — analysis + draft context:** NHL draft picks matched to MoneyPuck players, targeted NHL player-detail enrichment, a `player_season_analysis` table, and a generated breakout/rookie report.
@@ -10,8 +10,9 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 4. **Chunk 4 — NCAA + combine enrichment:** scraped/cached NCAA D-I men's hockey skater stats (2005-06 → 2025-26) and NHL Scouting Combine top-10 results (2008–2018 + official 2026 PDF), matched them to draft picks, and tested them as prospect features. They did **not** improve out-of-time validation, so the baseline models remain final; the data and features are kept as scouting context tables/columns.
 5. **Chunk 5 — local dashboard:** a read-only Flask UI and JSON API over `data/nhl.db` with overview-first tabs for each section, searchable/sortable tables, player/prospect/team detail panels, model validation views, and report previews. No frontend build step and zero network requests while browsing.
 6. **Chunk 6 — team analysis + live updates:** a rolling game cutoff that advances with each MoneyPuck game log update, NHL standings and ESPN injury/IR context, simulated playoff odds, load-bearing player impact (with/without scenarios), injury-adjusted projections, and a polite background updater plus manual Update data button.
+7. **Chunk 7 — historical playoff performer + title predictor:** cached NHL.com playoff brackets and club playoff stats (2016–2025), historical playoff performers compared with regular-season production, a time-validated series-winner model using prior playoff experience, continuously updated title odds, and player headshots cached lazily from NHL.com. Drafted prospects now show both where they were drafted from and where they play now.
 
-> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`); player headshots come from NHL.com's asset host (`assets.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
+> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks, player-detail enrichment, and historical playoff brackets/club stats come from the **official NHL.com API** (`api-web.nhle.com`); player headshots come from NHL.com's asset host (`assets.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
 
 ---
 
@@ -68,6 +69,15 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **Dashboard:** `python app.py` / `python -m nhl_tracker serve` starts a background updater (default every 15 minutes; disable with `--no-auto-update`, change cadence with `--refresh-minutes`). The top bar has an **Update data** button that triggers an immediate forced check and reloads when finished. The UI polls local metadata and refreshes when a new build is available.
 - **Manual one-shot:** `python -m nhl_tracker update` checks and updates only if needed; add `--force` to refresh the current game log and refit regardless of timestamp. Full `model` runs remain cached/offline by default.
 
+### Playoff predictor (`python -m nhl_tracker playoffs`)
+
+- **Historical playoff data:** caches NHL official playoff brackets and team playoff skater/goalie stats for 2016–2025 (10 playoff seasons, 158 series, 3,826 player-season rows, 1,196 career playoff profiles). Tables: `playoff_series`, `playoff_team_seasons`, `playoff_player_seasons`, `playoff_player_career`, `playoff_title_odds`.
+- **Playoff performers:** compares each player's playoff production with their regular-season production in the same season (skater points/GP; goalie save%), shrinks for playoff games played, and aggregates career playoff GP, points/PPG, PPG delta, save% delta, clutch score, and championships. Player profiles include this history when available.
+- **Series model:** logistic regression (L2-regularized, standardized features) fitted on historical series winners with a time holdout (2019–2022 train, 2023–2025 holdout). Candidate specifications compare team 5v5 xG, goal differential, prior playoff experience, prior playoff clutch, and goalie prior delta; the simplest model within 0.005 Brier of the best holdout score is retained. At the initial build, `xg_plus_experience` was selected (holdout n=45; Brier 0.218, AUC 0.828). Prior playoff GP is the validated player-history signal; individual clutch deltas are shown for context because their historical coefficient was unstable.
+- **Title odds:** continuously recomputed from the Team-analysis season simulation (current injuries/IR included) plus a seeded best-of-7 bracket using the series model with common-random-number draws and a conservative per-game logit cap. Outputs: `playoff_title_odds`, `reports/playoff_report.md`, `reports/predictions/playoff_title_odds.csv`, and `playoff_player_career.csv`.
+- **Dashboard:** new **Playoff predictor** section with Overview, Title odds, and Playoff performers tabs; team drawers show current title odds and recent playoff history. Title odds refresh automatically whenever games, standings, or injuries update.
+- **Drafted prospects — drafted from vs now:** the 2026 draft board overview, full board, and prospect profiles show both **Drafted from** (amateur club + league) and **Now** (current NHL team and GP if the player is in the current-season data; otherwise “not yet in NHL”). Player profiles also show where established players were drafted from.
+
 ### Snapshot from the latest build (2026-12-22)
 
 | Output | Rows / size |
@@ -89,6 +99,9 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 | `team_playoff_odds` (team output) | 32 teams with injury-adjusted and healthy playoff odds + projections |
 | `team_player_impact` (load-bearing output) | 690 projected skaters with xG swing, with/without odds, and labels |
 | `team_injuries` (injury/IR context) | 108 listed injuries (83 IR) at the latest refresh |
+| `playoff_series` (history) | 158 playoff series across 2016–2025 |
+| `playoff_player_career` (history) | 1,196 career playoff profiles |
+| `playoff_title_odds` (prediction) | 32 teams with continuously updated title/finals/conference odds |
 | `data/nhl.db` | ~215 MB |
 | `data/raw/` | ~194 MB (game logs ~123 MB, NCAA ~18 MB, combine ~1 MB) |
 
@@ -125,7 +138,11 @@ python -m nhl_tracker model --refresh
 python -m nhl_tracker team
 python -m nhl_tracker team --refresh
 
-# Check MoneyPuck/NHL/ESPN; refit only if something changed
+# Build historical playoff performer tables + title odds (cached after first pull)
+python -m nhl_tracker playoffs
+python -m nhl_tracker playoffs --refresh
+
+# Check MoneyPuck/NHL/ESPN; refit only if something changed (includes team + playoff pipeline)
 python -m nhl_tracker update
 python -m nhl_tracker update --force
 
@@ -147,18 +164,21 @@ Run from the repository root. A **cold** `build` makes about 200 small requests 
 
 ```text
 data/
-├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/, ncaa/, combine/, nhl_context/, headshots/ caches (gitignored)
+├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/, ncaa/, combine/, nhl_context/, headshots/, playoffs/ caches (gitignored)
 ├── nhl.db                        # SQLite database incl. prediction tables (gitignored)
 └── clean_report.json             # validation checks, counts, caveats (gitignored)
 reports/
 ├── breakout_rookie_report.md     # generated descriptive analysis report
 ├── prediction_report.md          # generated model report: assumptions, validation, projections
 ├── team_analysis_report.md       # team playoff odds, injuries, load-bearing skaters
+├── playoff_report.md             # historical playoff performers, series model, title odds
 ├── predictions/
 │   ├── current_season_projections.csv
 │   ├── draft_prospect_projections.csv
 │   ├── team_playoff_odds.csv
-│   └── team_player_impact.csv
+│   ├── team_player_impact.csv
+│   ├── playoff_title_odds.csv
+│   └── playoff_player_career.csv
 └── model_diagnostics/            # calibration and holdout plots
 ```
 
@@ -282,6 +302,11 @@ These checks are what "the drill" requires here: valid out-of-time evaluation, e
 | `team_playoff_odds` | team × current season snapshot (from `team`) with simulated odds | replace on each team run |
 | `team_player_impact` | projected skater × current season (load-bearing metrics/scenarios) | indexed on `(team, player_id)` |
 | `team_injuries` | current ESPN injury/IR listing per team | indexed on `team` |
+| `playoff_series` | playoff series result by season/round/letter | replace on each playoff run |
+| `playoff_team_seasons` | team playoff history by season | replace on each playoff run |
+| `playoff_player_seasons` | playoff player production vs regular season | replace on each playoff run |
+| `playoff_player_career` | career playoff performer profile | indexed on `player_id` |
+| `playoff_title_odds` | current season title/finals/conference odds | indexed on `team` |
 
 `situation` is `all`, `5on5`, `5on4` (power play), `4on5` (penalty kill), or `other`. `line_seasons` has only `5on5` rows; `position` is `line` (three forwards) or `pairing` (two defencemen).
 
@@ -417,6 +442,7 @@ nhl_tracker/
 ├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction/research tables
 ├── team_analysis.py # playoff Monte Carlo, injury/IR context, load-bearing player impact + historical validation
 ├── headshots.py     # lazy cached NHL.com player headshots
+├── playoffs.py      # historical playoff data, performer careers, series model, title odds
 ├── update.py        # incremental MoneyPuck/NHL/ESPN updater + background UpdateManager
 ├── web.py           # read-only Flask dashboard, JSON API, detail/file preview routes
 ├── validation.py    # checks + clean_report.json
@@ -442,4 +468,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-63 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, dashboard/team-analysis API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
+67 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, playoff parsing/probability/title-odds integration, dashboard/team-analysis/playoff API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).

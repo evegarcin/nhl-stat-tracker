@@ -43,6 +43,11 @@ DATA_TABLES = [
     "team_playoff_odds",
     "team_player_impact",
     "team_injuries",
+    "playoff_series",
+    "playoff_team_seasons",
+    "playoff_player_seasons",
+    "playoff_player_career",
+    "playoff_title_odds",
 ]
 REPORT_FILES = [
     ("reports/prediction_report.md", "Prediction report", "model"),
@@ -52,6 +57,9 @@ REPORT_FILES = [
     ("reports/team_analysis_report.md", "Team analysis report", "analysis"),
     ("reports/predictions/team_playoff_odds.csv", "Playoff odds CSV", "data"),
     ("reports/predictions/team_player_impact.csv", "Load-bearing player impact CSV", "data"),
+    ("reports/playoff_report.md", "Playoff predictor report", "analysis"),
+    ("reports/predictions/playoff_title_odds.csv", "Playoff title odds CSV", "data"),
+    ("reports/predictions/playoff_player_career.csv", "Playoff performer career CSV", "data"),
     ("reports/model_diagnostics/current_holdout_calibration.png", "Current-season calibration plot", "chart"),
     ("reports/model_diagnostics/prospect_probability_calibration.png", "Prospect probability calibration plot", "chart"),
     ("reports/model_diagnostics/prospect_career_ppg_holdout.png", "Prospect career-scoring holdout plot", "chart"),
@@ -319,6 +327,8 @@ def _meta_bundle(db: sqlite3.Connection, root: Path) -> dict:
             "draft_url": meta.get("draft_source_url", ""),
             "team_context_source": meta.get("team_context_source", "NHL.com official API standings + ESPN injuries"),
             "team_analysis_built_at": meta.get("team_analysis_built_at_utc"),
+            "playoff_source": meta.get("playoff_source", "NHL.com official API playoff brackets and club stats"),
+            "playoff_built_at": meta.get("playoff_built_at_utc"),
             "last_update_check": meta.get("last_update_check_utc"),
             "last_update_status": meta.get("last_update_status"),
         },
@@ -339,6 +349,7 @@ def _meta_bundle(db: sqlite3.Connection, root: Path) -> dict:
             "prospect": prospect_summary,
         },
         "team_analysis": _parse_json(meta.get("team_analysis_summary")),
+        "playoff_analysis": _parse_json(meta.get("playoff_analysis_summary")),
         "update": {
             "last_check": meta.get("last_update_check_utc"),
             "last_status": meta.get("last_update_status"),
@@ -349,6 +360,52 @@ def _meta_bundle(db: sqlite3.Connection, root: Path) -> dict:
         "metadata": meta,
         "api_version": 1,
     }
+
+
+def _augment_prospect_rows(connection: sqlite3.Connection, rows: list[dict], draft_year: int) -> list[dict]:
+    if not rows:
+        return rows
+    picks = {
+        int(r["overall_pick"]): dict(r)
+        for r in connection.execute(
+            "SELECT overall_pick, amateur_club, amateur_league FROM draft_picks WHERE draft_year = ?",
+            (draft_year,),
+        ).fetchall()
+    }
+    pick_player_ids = {}
+    try:
+        pick_player_ids = {
+            int(r["overall_pick"]): int(r["player_id"])
+            for r in connection.execute(
+                "SELECT overall_pick, player_id FROM draft_picks WHERE draft_year = ? AND player_id IS NOT NULL",
+                (draft_year,),
+            ).fetchall()
+        }
+        current_rows = connection.execute(
+            "SELECT player_id, player_name, team, games_played_to_date, points_to_date "
+            "FROM current_season_projections"
+        ).fetchall()
+        current_by_id = {int(r["player_id"]): dict(r) for r in current_rows}
+        current_by_name = {
+            str(r["player_name"]).strip().casefold(): dict(r) for r in current_rows
+        }
+    except sqlite3.Error:
+        current_by_id, current_by_name = {}, {}
+    for row in rows:
+        pick_no = int(row["overall_pick"])
+        pick = picks.get(pick_no, {})
+        row["amateur_club"] = pick.get("amateur_club")
+        row["draft_league"] = pick.get("amateur_league") or row.get("amateur_league")
+        current = None
+        pid = pick_player_ids.get(pick_no)
+        if pid is not None:
+            current = current_by_id.get(pid)
+        if current is None:
+            current = current_by_name.get(str(row.get("player_name", "")).strip().casefold())
+        row["current_team"] = current["team"] if current else None
+        row["current_games_played"] = current["games_played_to_date"] if current else None
+        row["current_points"] = current["points_to_date"] if current else None
+    return rows
 
 
 def create_app(
@@ -457,11 +514,16 @@ def create_app(
             dict(row)
             for row in connection.execute(
                 """
-                SELECT overall_pick, player_name, position_code, country_code, amateur_league, skater_prospect_rank,
-                       p_nhl_regular_100gp, projected_career_ppg_if_regular, expected_career_ppg_unconditional, combine_perf_score
-                FROM draft_prospect_projections
-                WHERE is_skater_pick = 1
-                ORDER BY expected_career_ppg_unconditional DESC, overall_pick ASC LIMIT 8
+                SELECT p.overall_pick, p.player_name, p.position_code, p.country_code, p.amateur_league,
+                       p.skater_prospect_rank, p.p_nhl_regular_100gp, p.projected_career_ppg_if_regular,
+                       p.expected_career_ppg_unconditional, p.combine_perf_score,
+                       dp.amateur_club, c.team AS current_team, c.games_played_to_date AS current_games_played
+                FROM draft_prospect_projections p
+                LEFT JOIN draft_picks dp
+                  ON dp.draft_year = p.draft_year AND dp.overall_pick = p.overall_pick
+                LEFT JOIN current_season_projections c ON c.player_id = dp.player_id
+                WHERE p.is_skater_pick = 1
+                ORDER BY p.expected_career_ppg_unconditional DESC, p.overall_pick ASC LIMIT 8
                 """
             )
         ]
@@ -702,6 +764,20 @@ def create_app(
             impact_row = dict(row_impact) if row_impact else None
         except sqlite3.Error:
             impact_row = None
+        playoff_career = None
+        try:
+            row_career = connection.execute(
+                "SELECT * FROM playoff_player_career WHERE player_id = ? ORDER BY last_season DESC LIMIT 1",
+                (player_id,),
+            ).fetchone()
+            playoff_career = dict(row_career) if row_career else None
+        except sqlite3.Error:
+            playoff_career = None
+        draft_pick_row = connection.execute(
+            "SELECT draft_year, round, overall_pick, team_abbrev, amateur_club, amateur_league "
+            "FROM draft_picks WHERE player_id = ? LIMIT 1",
+            (player_id,),
+        ).fetchone()
         if not injury_rows and projection is not None and "injury_status" in projection.keys():
             if projection["injury_status"]:
                 injury_rows.append(
@@ -757,12 +833,16 @@ def create_app(
                     "draft_tier": selected["draft_tier"],
                     "draft_year": selected["draft_year"],
                     "draft_overall_pick": selected["draft_overall_pick"],
+                    "amateur_club": draft_pick_row["amateur_club"] if draft_pick_row else None,
+                    "amateur_league": draft_pick_row["amateur_league"] if draft_pick_row else None,
+                    "draft_team_abbrev": draft_pick_row["team_abbrev"] if draft_pick_row else None,
                 },
                 "career": career,
                 "seasons": seasons,
                 "projection": dict(projection) if projection else None,
                 "injuries": injury_rows,
                 "impact": impact_row,
+                "playoff_career": playoff_career,
                 "headshot_url": f"/api/players/{player_id}/headshot",
                 "linemates": linemates,
                 "linemate_season": latest_season,
@@ -864,6 +944,7 @@ def create_app(
                 [*params, page_size, (page - 1) * page_size],
             )
         ]
+        rows = _augment_prospect_rows(connection, rows, draft_year)
         options_rows = connection.execute(
             f"SELECT DISTINCT position_code, country_code, league_group FROM draft_prospect_projections WHERE {' AND '.join(base_where)}",
             (draft_year,),
@@ -937,10 +1018,18 @@ def create_app(
         if row is None:
             abort(404)
         pick = connection.execute(
-            "SELECT amateur_club, first_name, last_name, team_name FROM draft_picks WHERE draft_year = ? AND overall_pick = ?",
+            "SELECT amateur_club, amateur_league, first_name, last_name, team_name, player_id FROM draft_picks WHERE draft_year = ? AND overall_pick = ?",
             (draft_year, overall_pick),
         ).fetchone()
-        row_dict = dict(row)
+        row_dict = _augment_prospect_rows(connection, [dict(row)], draft_year)[0]
+        current_player = None
+        if pick is not None and pick["player_id"] is not None:
+            row_current = connection.execute(
+                "SELECT player_id, player_name, team, position, games_played_to_date, points_to_date "
+                "FROM current_season_projections WHERE player_id = ?",
+                (pick["player_id"],),
+            ).fetchone()
+            current_player = dict(row_current) if row_current else None
         keys = list(_ncaa_name_keys(row_dict["player_name"]))
         combine_tests = []
         if keys:
@@ -969,7 +1058,7 @@ def create_app(
             for candidate in candidates:
                 if not school or normalize_school_name(candidate["team"]) == school:
                     ncaa_seasons.append(dict(candidate))
-        return jsonify({"row": row_dict, "draft_pick": dict(pick) if pick else None, "combine_tests": combine_tests, "ncaa_seasons": ncaa_seasons})
+        return jsonify({"row": row_dict, "draft_pick": dict(pick) if pick else None, "current_player": current_player, "combine_tests": combine_tests, "ncaa_seasons": ncaa_seasons})
 
     @app.route("/api/playoffs")
     def playoffs():
@@ -1115,6 +1204,147 @@ def create_app(
             }
         )
 
+    @app.route("/api/playoff-predictor")
+    def playoff_predictor():
+        connection = db()
+        try:
+            title_odds = [
+                dict(r)
+                for r in connection.execute(
+                    """
+                    SELECT t.*, p.team_name, p.conference_name, p.division_name
+                    FROM playoff_title_odds t
+                    LEFT JOIN team_playoff_odds p ON p.team = t.team AND p.season = t.season
+                    ORDER BY t.title_odds DESC, t.finals_odds DESC, t.conference_odds DESC, t.team ASC
+                    """
+                )
+            ]
+        except sqlite3.Error:
+            title_odds = []
+        try:
+            top_skaters = [
+                dict(r)
+                for r in connection.execute(
+                    """
+                    SELECT c.*, CASE WHEN p.player_id IS NOT NULL THEN 1 ELSE 0 END AS has_profile
+                    FROM playoff_player_career c
+                    LEFT JOIN players p ON p.player_id = c.player_id
+                    WHERE c.player_type = 'skater' AND c.playoff_gp >= 20
+                    ORDER BY c.clutch_score DESC, c.points DESC LIMIT 8
+                    """
+                )
+            ]
+            top_goalies = [
+                dict(r)
+                for r in connection.execute(
+                    """
+                    SELECT c.*, CASE WHEN p.player_id IS NOT NULL THEN 1 ELSE 0 END AS has_profile
+                    FROM playoff_player_career c
+                    LEFT JOIN players p ON p.player_id = c.player_id
+                    WHERE c.player_type = 'goalie' AND c.playoff_gp >= 10
+                    ORDER BY c.clutch_score DESC, c.playoff_gp DESC LIMIT 6
+                    """
+                )
+            ]
+        except sqlite3.Error:
+            top_skaters, top_goalies = [], []
+        meta = _meta_bundle(connection, root)
+        summary = meta.get("playoff_analysis") or {}
+        return jsonify(
+            {
+                "summary": summary,
+                "title_odds": title_odds,
+                "top_skaters": top_skaters,
+                "top_goalies": top_goalies,
+                "recent_champions": summary.get("recent_champions", []),
+                "model": summary.get("series_model", {}),
+                "source": meta.get("source", {}),
+            }
+        )
+
+    @app.route("/api/playoff-performers")
+    def playoff_performers():
+        connection = db()
+        player_type = "goalie" if request.args.get("type", "skater").lower() in {"goalie", "goalies", "g"} else "skater"
+        q = (request.args.get("q") or "").strip()
+        team = (request.args.get("team") or "").strip().upper()
+        page, page_size = _paging()
+        sort_map = {
+            "clutch_score": "c.clutch_score",
+            "playoff_ppg": "c.playoff_ppg",
+            "ppg_delta": "c.ppg_delta",
+            "points": "c.points",
+            "goals": "c.goals",
+            "playoff_gp": "c.playoff_gp",
+            "playoff_sv_pct": "c.playoff_sv_pct",
+            "sv_pct_delta": "c.sv_pct_delta",
+            "championships": "c.championships",
+            "player_name": "c.player_name",
+            "last_team": "c.last_team",
+        }
+        sort_expr, direction, sort_key = _order(
+            request.args.get("sort", "clutch_score"),
+            request.args.get("order", "desc"),
+            sort_map,
+            "clutch_score",
+            "desc",
+            "clutch_score",
+        )
+        where = ["c.player_type = ?"]
+        params: list = [player_type]
+        if q:
+            where.append("instr(lower(c.player_name), lower(?)) > 0")
+            params.append(q)
+        if team:
+            where.append("c.last_team = ?")
+            params.append(team)
+        if player_type == "skater":
+            where.append("c.playoff_gp >= 10")
+        else:
+            where.append("c.playoff_gp >= 5")
+        where_sql = " AND ".join(where)
+        try:
+            total = connection.execute(
+                f"SELECT COUNT(*) FROM playoff_player_career c WHERE {where_sql}", params
+            ).fetchone()[0]
+            pages = max(1, (int(total) + page_size - 1) // page_size)
+            rows = [
+                dict(r)
+                for r in connection.execute(
+                    f"""
+                    SELECT c.*, CASE WHEN p.player_id IS NOT NULL THEN 1 ELSE 0 END AS has_profile
+                    FROM playoff_player_career c
+                    LEFT JOIN players p ON p.player_id = c.player_id
+                    WHERE {where_sql}
+                    ORDER BY {sort_expr} {direction}, c.points DESC, c.player_name ASC
+                    LIMIT ? OFFSET ?
+                    """,
+                    [*params, page_size, (page - 1) * page_size],
+                )
+            ]
+            teams = [
+                r[0]
+                for r in connection.execute(
+                    "SELECT DISTINCT last_team FROM playoff_player_career WHERE player_type = ? AND last_team IS NOT NULL ORDER BY last_team",
+                    (player_type,),
+                )
+            ]
+        except sqlite3.Error:
+            total, pages, rows, teams = 0, 1, [], []
+        return jsonify(
+            {
+                "rows": rows,
+                "total": int(total),
+                "page": page,
+                "page_size": page_size,
+                "pages": pages,
+                "sort": sort_key,
+                "order": direction.lower(),
+                "filters": {"teams": teams},
+                "type": player_type,
+            }
+        )
+
     @app.route("/api/update/status")
     def update_status():
         updater = get_updater()
@@ -1206,6 +1436,8 @@ def create_app(
         playoff = None
         injuries = []
         impact_players = []
+        title_row = None
+        playoff_history = []
         try:
             row_playoff = connection.execute(
                 "SELECT * FROM team_playoff_odds WHERE team = ? ORDER BY as_of_date DESC LIMIT 1", (team,)
@@ -1232,8 +1464,23 @@ def create_app(
                     (team,),
                 )
             ]
+            row_title = connection.execute(
+                "SELECT * FROM playoff_title_odds WHERE team = ? ORDER BY season DESC LIMIT 1",
+                (team,),
+            ).fetchone()
+            title_row = dict(row_title) if row_title else None
+            playoff_history = [
+                dict(r)
+                for r in connection.execute(
+                    "SELECT season, season_label, series_played, series_won, playoff_gp, playoff_wins, "
+                    "playoff_losses, champion FROM playoff_team_seasons WHERE team = ? "
+                    "ORDER BY season DESC LIMIT 8",
+                    (team,),
+                )
+            ]
         except sqlite3.Error:
             playoff, injuries, impact_players = None, [], []
+            title_row, playoff_history = None, []
         return jsonify(
             {
                 "team": team,
@@ -1245,6 +1492,8 @@ def create_app(
                 "playoff": playoff,
                 "injuries": injuries,
                 "impact_players": impact_players,
+                "title": title_row,
+                "playoff_history": playoff_history,
             }
         )
 
@@ -1297,6 +1546,7 @@ def create_app(
             ("combine", "data/raw/combine/manifest.json"),
             ("nhl_context", "data/raw/nhl_context/manifest.json"),
             ("headshots", "data/raw/headshots/manifest.json"),
+            ("playoffs", "data/raw/playoffs/manifest.json"),
         ):
             path = root / rel
             if path.is_file():

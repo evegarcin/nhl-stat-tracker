@@ -138,6 +138,36 @@ def test_team_analysis_endpoints(client):
     assert "running" in status
     assert "last_check_utc" in status
 
+    predictor = client.get("/api/playoff-predictor").get_json()
+    assert len(predictor["title_odds"]) == 32
+    assert sum(r["title_odds"] for r in predictor["title_odds"]) == pytest.approx(1.0, abs=0.03)
+    assert predictor["model"]["selected_model"]
+    assert predictor["top_skaters"]
+    assert predictor["recent_champions"]
+
+    performers = client.get("/api/playoff-performers?type=skater&page_size=5").get_json()
+    assert performers["total"] > 0
+    assert len(performers["rows"]) <= 5
+    goalies = client.get("/api/playoff-performers?type=goalie&page_size=5").get_json()
+    assert goalies["total"] > 0
+    assert all(r["player_type"] == "goalie" for r in goalies["rows"])
+
+    overview = client.get("/api/overview").get_json()
+    prospect0 = overview["top_prospects"][0]
+    assert "amateur_club" in prospect0
+    assert "current_team" in prospect0
+    skaters = client.get("/api/prospects?group=skater&page_size=2").get_json()
+    assert "current_team" in skaters["rows"][0]
+    assert "amateur_club" in skaters["rows"][0]
+    prospect_detail = client.get("/api/prospects/1").get_json()
+    assert "current_player" in prospect_detail
+    player = client.get("/api/players/8478402").get_json()
+    assert "amateur_club" in player["draft"]
+    assert "playoff_career" in player
+    team_car = client.get("/api/teams/CAR").get_json()
+    assert team_car["title"] is not None
+    assert isinstance(team_car["playoff_history"], list)
+
 
 def test_analysis_team_goalie_and_data_endpoints(client):
     breakouts = client.get("/api/breakouts").get_json()

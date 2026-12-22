@@ -28,6 +28,7 @@ from .nhl_players import (
     fill_missing_bio_fields,
     load_player_details,
 )
+from .playoffs import run_playoff_pipeline
 from .team_analysis import run_team_analysis_pipeline
 from .update import UpdateManager, run_update
 from .validation import build_validation_report, write_report
@@ -289,6 +290,40 @@ def run_team(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_playoffs(args: argparse.Namespace) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    data_dir = Path(args.data_dir)
+    db_path = Path(args.db) if args.db else data_dir / "nhl.db"
+    if not db_path.is_file():
+        print(f"Database not found: {db_path}. Run `python -m nhl_tracker build` and `model` first.")
+        return 1
+    summary = run_playoff_pipeline(
+        db_path,
+        data_dir,
+        refresh_playoffs=args.refresh,
+        delay=args.delay,
+        sims=args.sims,
+    )
+    print()
+    print("Playoff predictor complete")
+    print(
+        f"Historical series: {summary['historical_series']}; "
+        f"players: {summary['historical_player_career_rows']}; "
+        f"model: {summary['series_model']['selected_model']}."
+    )
+    fav = summary.get("favorite") or {}
+    if fav:
+        print(
+            f"Title favorite: {fav['team']} ({fav['title_odds']:.1%} title, "
+            f"{fav['playoff_odds']:.1%} playoff odds)"
+        )
+    return 0
+
+
 def run_update_cli(args: argparse.Namespace) -> int:
     logging.basicConfig(
         level=logging.INFO,
@@ -319,6 +354,8 @@ def run_update_cli(args: argparse.Namespace) -> int:
         print("  - Refit current-season and prospect models.")
     if result.get("ran_team_analysis"):
         print("  - Rebuilt playoff odds, injuries, and load-bearing tables.")
+    if result.get("ran_playoffs"):
+        print("  - Updated historical playoff performer ratings and title odds.")
     return 0
 
 
@@ -458,6 +495,17 @@ def build_parser() -> argparse.ArgumentParser:
     team.add_argument("--delay", type=float, default=1.0, help="Seconds between context requests (default: 1.0).")
     team.add_argument("--sims", type=int, default=4000, help="Monte Carlo simulations (default: 4000).")
     team.set_defaults(func=run_team)
+
+    playoffs = subparsers.add_parser(
+        "playoffs",
+        help="Build historical playoff player/team tables and update title odds.",
+    )
+    playoffs.add_argument("--data-dir", default="data", help="Directory containing nhl.db and raw/.")
+    playoffs.add_argument("--db", default=None, help="Optional SQLite path.")
+    playoffs.add_argument("--refresh", action="store_true", help="Refresh cached historical playoff data from NHL API.")
+    playoffs.add_argument("--delay", type=float, default=0.35, help="Seconds between playoff data requests (default: 0.35).")
+    playoffs.add_argument("--sims", type=int, default=3000, help="Title simulation runs (default: 3000).")
+    playoffs.set_defaults(func=run_playoffs)
 
     update = subparsers.add_parser(
         "update",

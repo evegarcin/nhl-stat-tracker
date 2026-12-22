@@ -24,6 +24,7 @@ from pathlib import Path
 from .download import PoliteDownloader, _atomic_write, validate_payload
 from .game_logs import refresh_current_game_log
 from .current_model import CURRENT_SEASON
+from .playoffs import run_playoff_pipeline
 from .team_analysis import (
     _context_manifest_valid,
     _read_context_manifest,
@@ -98,6 +99,7 @@ def run_update(
         "context_changed": False,
         "ran_model": False,
         "ran_team_analysis": False,
+        "ran_playoffs": False,
         "messages": [],
     }
     try:
@@ -182,6 +184,18 @@ def run_update(
                 delay=delay,
             )
             result["ran_team_analysis"] = True
+            LOGGER.info("Running playoff predictor pipeline")
+            try:
+                result["playoff_summary"] = run_playoff_pipeline(
+                    db_path,
+                    data_dir,
+                    refresh_playoffs=False,
+                    delay=delay,
+                )
+                result["ran_playoffs"] = True
+            except Exception as exc:
+                LOGGER.warning("Playoff predictor refresh failed: %s", exc)
+                result["messages"].append(f"Playoff predictor refresh failed: {exc}")
 
         result["status"] = "updated" if (should_model or should_team) else "unchanged"
         result["finished_at_utc"] = _utc_now()
