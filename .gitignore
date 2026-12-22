@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Generated data (rebuild with: python -m nhl_tracker build)
+data/raw/
+data/*.db
+data/*.db.tmp
+data/*.db-wal
+data/*.db-shm
+data/clean_report.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
