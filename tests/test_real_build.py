@@ -114,3 +114,28 @@ def test_analysis_table_teammate_context_and_report(con):
         assert "# Breakout & Rookie Report" in text
         assert "Macklin Celebrini" in text
         assert "Marian Gaborik" not in text
+
+
+def test_prediction_artifacts_if_present(con):
+    report = Path("reports/prediction_report.md")
+    current_csv = Path("reports/predictions/current_season_projections.csv")
+    prospect_csv = Path("reports/predictions/draft_prospect_projections.csv")
+    if not (report.is_file() and current_csv.is_file() and prospect_csv.is_file()):
+        pytest.skip("Run `python -m nhl_tracker model` to generate prediction artifacts")
+    import pandas as pd
+
+    text = report.read_text()
+    assert "# Prediction Report" in text
+    assert "Regression assumption checks" in text
+    assert "ANOVA-style incremental block tests" in text
+    current = pd.read_csv(current_csv)
+    prospect = pd.read_csv(prospect_csv)
+    assert len(current) == 690
+    assert {"projected_ros_points", "projected_final_points", "pi95_low_ros_points"}.issubset(current.columns)
+    assert (current["projected_ros_pts_per_team_game"] >= 0).all()
+    assert (current["pi80_low_ros_points"] <= current["projected_ros_points"]).all()
+    assert (current["projected_ros_points"] <= current["pi80_high_ros_points"]).all()
+    assert len(prospect) == 223
+    assert {"p_nhl_regular_100gp", "expected_career_ppg_unconditional", "p_goalie_50gp"}.issubset(prospect.columns)
+    assert con.execute("SELECT COUNT(*) FROM current_season_projections").fetchone()[0] == len(current)
+    assert con.execute("SELECT COUNT(*) FROM draft_prospect_projections").fetchone()[0] == len(prospect)

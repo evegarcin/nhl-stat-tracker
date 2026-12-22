@@ -12,6 +12,10 @@ from .clean import load_clean_data
 from .database import write_database
 from .download import download_all
 from .insights import write_insights_report
+from .model_report import (
+    DEFAULT_REPORT_PATH as DEFAULT_MODEL_REPORT_PATH,
+    run_prediction_pipeline,
+)
 from .nhl_draft import (
     DRAFT_COLUMNS,
     download_draft_picks,
@@ -214,12 +218,52 @@ def run_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_model(args: argparse.Namespace) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    data_dir = Path(args.data_dir)
+    db_path = Path(args.db) if args.db else data_dir / "nhl.db"
+    report_path = Path(args.report)
+    if not db_path.is_file():
+        print(f"Database not found: {db_path}. Run `python -m nhl_tracker build` first.")
+        return 1
+    summary = run_prediction_pipeline(
+        db_path,
+        data_dir,
+        report_path=report_path,
+        diagnostics_dir=report_path.parent / "model_diagnostics",
+        predictions_dir=report_path.parent / "predictions",
+        refresh_game_logs=args.refresh,
+        delay=args.delay,
+    )
+    top = summary["top_current"]
+    print()
+    print("NHL Stat Tracker — prediction run complete")
+    print(
+        f"Current season: {summary['current_rows']:,} skater projections; top = "
+        f"{top['player_name']} ({top['projected_ros_points']:.1f} ROS pts, "
+        f"{top['projected_final_points']:.1f} projected final pts)"
+    )
+    print(f"  CSV: {summary['current_csv']} | SQLite: current_season_projections")
+    print(
+        f"Draft prospects: {summary['prospect_rows']} 2026 picks; "
+        f"skater regular-probability holdout AUC = {summary['prospect_skater_holdout_auc']:.3f}"
+    )
+    print(f"  CSV: {summary['prospect_csv']} | SQLite: draft_prospect_projections")
+    print(f"Report: {summary['report_path']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m nhl_tracker",
         description=(
             "Build a local SQLite database from MoneyPuck season data and NHL.com draft "
-            "picks, then generate breakout/rookie analysis."
+            "picks, generate breakout/rookie analysis, and fit current-season + draft "
+            "prospect prediction models."
         ),
     )
     parser.add_argument("--version", action="version", version=__version__)
@@ -282,6 +326,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.add_argument("--top", type=int, default=15, help="Rows per leaderboard (default: 15).")
     report.set_defaults(func=run_report)
+
+    model = subparsers.add_parser(
+        "model",
+        help="Fit/validate current-season and draft-prospect models and write predictions/report.",
+    )
+    model.add_argument("--data-dir", default="data", help="Directory containing nhl.db and raw/.")
+    model.add_argument("--db", default=None, help="Optional SQLite path.")
+    model.add_argument(
+        "--report",
+        default=str(DEFAULT_MODEL_REPORT_PATH),
+        help=f"Markdown prediction report path (default: {DEFAULT_MODEL_REPORT_PATH}).",
+    )
+    model.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Re-download the six MoneyPuck skater game-log ZIPs (cached otherwise).",
+    )
+    model.add_argument(
+        "--delay",
+        type=float,
+        default=2.0,
+        help="Seconds between MoneyPuck game-log requests (default: 2.0).",
+    )
+    model.set_defaults(func=run_model)
     return parser
 
 

@@ -1,13 +1,14 @@
 # NHL Stat Tracker
 
-A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/data.htm) season data and [NHL.com](https://www.nhl.com/) draft data into a clean SQLite database for fantasy-hockey research: player career arcs, teammate context, draft pedigree, breakouts, and rookie-season comparisons.
+A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/data.htm) season and game-log data and [NHL.com](https://www.nhl.com/) draft data into a clean SQLite database and calibrated projections for fantasy-hockey research: player career arcs, teammate context, draft pedigree, breakouts, rookie-season comparisons, current-season projections, and draft-prospect projections.
 
-**Built in chunks. Chunks 1–2 are complete:**
+**Built in chunks. Chunks 1–3 are complete:**
 
 1. **Chunk 1 — MoneyPuck pipeline:** scrape, clean, validate, and load season-level skater/goalie/team/line data.
 2. **Chunk 2 — analysis + draft context:** NHL draft picks matched to MoneyPuck players, targeted NHL player-detail enrichment, a `player_season_analysis` table, and a generated breakout/rookie report.
+3. **Chunk 3 — prediction models:** cutoff-validated current-season projections from skater game logs, plus draft-prospect regular-status and career-scoring models with assumption checks, ANOVA/Wald block tests, and conformal intervals.
 
-> **Data credits:** Season stats, expected goals, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`). This project is not affiliated with MoneyPuck, NHL.com, or the NHL.
+> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`). This project is not affiliated with MoneyPuck, NHL.com, or the NHL.
 
 ---
 
@@ -32,6 +33,13 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **`reports/breakout_rookie_report.md`**: generated from SQLite. Covers breakout seasons in the latest complete season, what moved with those jumps, draft-tier comparisons, top rookie seasons, and rookie outcomes by draft tier.
 - **31 validation checks**, including draft key uniqueness, one pick per player, analysis-table grain, draft consistency, and teammate coverage.
 
+### Prediction models (`python -m nhl_tracker model`)
+
+- **Current-season projections (2026-27):** caches six MoneyPuck skater game-log ZIPs (2021-22 → 2026-27, ~123 MB) and recreates the Dec 21 information set for each season. Four seasons train, 2025-26 is held out, and the final models refit on five seasons. Targets rest-of-season points per remaining team game with separate returning-player and rookie/no-prior models.
+- **Draft prospect projections (2026 class):** logistic regression for P(skater becomes a 100+ GP regular), OLS on log1p era-adjusted career scoring among regulars, and a separate P(goalie plays 50+ NHL games) model. Picks from 2008-2018 (at least eight seasons of follow-up) train/validate the models.
+- **Assumption checks and validation:** linearity (RESET / Box-Tidwell), multicollinearity (VIF, condition number), homoskedasticity (Breusch-Pagan), residual normality (Jarque-Bera), dependence/clustering, influence (Cook's D + refit sensitivity), calibration, grouped out-of-time validation, leave-one-season-out CV, and conformal prediction intervals. Heteroskedasticity/non-normality are handled with robust covariance and conformal intervals, not ignored.
+- **Outputs:** `reports/prediction_report.md`, `reports/predictions/*.csv`, `reports/model_diagnostics/*.png`, plus SQLite tables `current_season_projections` and `draft_prospect_projections`.
+
 ### Snapshot from the latest build (2026-12-22)
 
 | Output | Rows / size |
@@ -46,12 +54,14 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 | `draft_picks` | 11,291 picks (2,721 linked to MoneyPuck players) |
 | `nhl_player_details` | 134 targeted player lookups |
 | `player_season_analysis` | 17,103 |
-| `data/nhl.db` | ~200 MB |
-| `data/raw/` | ~51 MB |
+| `current_season_projections` (model output) | 690 skaters with ≥ 10 GP at Dec 21, 2026 |
+| `draft_prospect_projections` (model output) | 223 projectable 2026 picks (191 skaters + 32 goalies) |
+| `data/nhl.db` | ~216 MB |
+| `data/raw/` | ~174 MB (including ~123 MB of cached game logs) |
 
-MoneyPuck's data timestamp at this snapshot was **2026-12-22 06:51 ET**. `2008-09` through `2025-26` are treated as complete; `2026-27` is **in progress** and is excluded from the report's full-season leaderboards.
+MoneyPuck's data timestamp at this snapshot was **2026-12-22 06:51 ET**. `2008-09` through `2025-26` are treated as complete; `2026-27` is **in progress** and is excluded from the breakout report's full-season leaderboards. The current-season model explicitly uses the in-progress 2026-27 snapshot through games of Dec 21, 2026.
 
-**Still not included:** game-by-game logs, play-by-play/shot data, playoff data, or goalie wins/shutouts. Those are later chunks.
+**Still not included:** game-by-game goalie/team logs, play-by-play/shot data, playoff data, or goalie wins/shutouts. Skater game logs for 2021-22 → 2026-27 are cached and used by the prediction model.
 
 ---
 
@@ -72,21 +82,33 @@ python -m nhl_tracker build --refresh
 python -m nhl_tracker report
 python -m nhl_tracker report --season 2024 --top 20
 
+# Fit/validate prediction models from cached DB + game logs -> reports/prediction_report.md + CSVs
+python -m nhl_tracker model
+
+# Re-download the six game-log ZIPs, then refit predictions
+python -m nhl_tracker model --refresh
+
 # Request spacing / custom paths
 python -m nhl_tracker build --refresh --delay 2.5 --nhl-delay 1.5 --db data/nhl.db
+python -m nhl_tracker model --report reports/prediction_report.md
 ```
 
-Run from the repository root. A **cold** build makes about 200 small requests (16 MoneyPuck, 48 draft classes, 134 player details) and takes a few minutes with the default spacing; it is then cached. A cached rebuild takes roughly 15 seconds. Failed/rate-limited requests are retried with backoff, and NHL player lookups that repeatedly fail are recorded as unavailable rather than retried forever.
+Run from the repository root. A **cold** `build` makes about 200 small requests (16 MoneyPuck, 48 draft classes, 134 player details) and takes a few minutes with the default spacing; a cached rebuild takes roughly 15 seconds. The first `model` run adds six game-log ZIP requests (~123 MB); after that it uses cache and runs in roughly 12 seconds. Failed/rate-limited requests are retried with backoff, and NHL player lookups that repeatedly fail are recorded as unavailable rather than retried forever.
 
 ### Outputs
 
 ```text
 data/
-├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/ caches (gitignored)
-├── nhl.db                        # SQLite database (gitignored)
+├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/ caches (gitignored)
+├── nhl.db                        # SQLite database incl. prediction tables (gitignored)
 └── clean_report.json             # validation checks, counts, caveats (gitignored)
 reports/
-└── breakout_rookie_report.md     # generated analysis report
+├── breakout_rookie_report.md     # generated descriptive analysis report
+├── prediction_report.md          # generated model report: assumptions, validation, projections
+├── predictions/
+│   ├── current_season_projections.csv
+│   └── draft_prospect_projections.csv
+└── model_diagnostics/            # calibration and holdout plots
 ```
 
 ### Query it
@@ -145,6 +167,44 @@ The report is generated from the database; these are the headline numbers from t
 - **Rookie seasons by draft tier (min 40 GP):** Top 3 picks averaged 0.547 PPG (49 rookies); Top 10 0.439 (85); rest of 1st round 0.371 (171); 2nd–3rd 0.305 (235); 4th–7th 0.297 (204); undrafted 0.292 (112). Later-round/undrafted players who reach the NHL are already a selected group, so this is not a draft-hit-rate study.
 
 The full tables, including each player's prior season, PP role, teammate quality, shooting, and on-ice xG changes, are in `reports/breakout_rookie_report.md`.
+
+---
+
+## Prediction models in detail
+
+Run `python -m nhl_tracker model` after `build`. The full report is `reports/prediction_report.md`; this is the summary of what the models do and how they are checked.
+
+### Current-season model (2026-27)
+
+- **Target:** rest-of-season points per remaining team game, `(final points − points at cutoff) / (82 − team games at cutoff)`. It is not a projected 82-game total and does not include an injury model; projecting ROS points = predicted rate × the player's team's remaining games assumes the player is available for those team games.
+- **Cutoffs:** Dec 21 for each season, including the live snapshot after games through Dec 21, 2026 (teams had played 34–39 games). Seasons 2021-22 → 2025-26 are all 82-game seasons; 2020-21 (56 games) is excluded.
+- **Training / validation:** fit on 2021-22 → 2024-25, holdout 2025-26 (686 skaters with ≥ 10 GP at cutoff), leave-one-season-out CV over all five historical seasons, then refit on 2021-22 → 2025-26 for 2026-27.
+- **Cohorts:** returning skaters (prior NHL season with ≥ 20 GP) and rookies/no-prior skaters. The returning model uses current PPG, prior-season PPG, GP at cutoff, a centered PPG×GP reliability interaction, power-play time share, on-ice xG%, age, and defenceman status. The rookie model uses current PPG, GP at cutoff, and their interaction. The response is `log1p` transformed; predictions use Duan smearing.
+- **Why these variables:** PP time share and on-ice xG% were added only after robust nested block tests supported them. Current-season teammate quality was not used because MoneyPuck line rows are full-season (leaky at a midseason cutoff); prior-season teammate/role context was explored but not retained due to collinearity without meaningful out-of-time gain.
+- **Validation (2025-26 holdout):** all-skaters rate RMSE 0.1605 vs 0.1973 for the current-pace baseline; R² 0.717 vs 0.572; Spearman 0.829 vs 0.774. The returning model beats both current pace and the 50/50 current+prior blend; the rookie model beats current pace and 0.8×current pace. Full metrics, baselines, CV, and intervals are in the report.
+
+### Draft prospect models (2026 class)
+
+- **Outcome window:** picks 2008–2018 (career outcomes through 2025-26; at least eight seasons of follow-up). Skater regular = 100+ NHL games; goalie regular = 50+ NHL games.
+- **Skater P(regular):** logistic regression on `ln(overall pick)` only. Position/size terms improved in-sample fit but not out-of-time AUC/Brier and produced counterintuitive size signs, so the simpler model was kept. Holdout 2016–2018 AUC 0.853, Brier 0.134; grouped CV AUC 0.787. The holdout had a lower base rate than training, so probabilities may be a few points optimistic if that lower base rate persists.
+- **Career scoring if regular:** OLS of `log1p(career_ppg_rel)` on centered `ln(overall pick)` plus its square, defenceman status, height, and weight; Duan smearing back-transforms to the original scale. `career_ppg_rel` is career points divided by points expected from league-average scoring in the seasons played, then converted to the 2025-26 scoring environment (league average 0.472 points per game). Holdout R² 0.260 vs 0.184 for a draft-slot-only baseline; grouped CV R² 0.324.
+- **Prospect summary:** `P(regular) × projected career PPG if regular` is an unconditional expected career scoring rate. It is a prior based on draft slot and draft-time bio data — no junior/NCAA production, combine testing, or team context — so use it alongside scouting, not as a standalone board.
+- **Goalies:** logistic regression on `ln(overall pick)` only for P(50+ NHL games); holdout AUC 0.772, Brier 0.145, grouped CV AUC 0.761. Small sample (67 regular events), regular-status prior only; no save-percentage or fantasy-points projection.
+- **2026 leaders (skaters, expected career PPG):** Gavin McKenna (1.16), Ivar Stenberg (0.87), Caleb Malhotra (0.74), Viggo Bjorck (0.61), Wyatt Cullen (0.51). Full rankings are in the CSV and report.
+
+### Regression assumptions and how they were handled
+
+The prediction report contains the full diagnostics and remedies; the key points:
+
+- **Linearity:** current-season RESET tests pass for both cohorts (`p ≈ 0.12`, `0.11`); the prospect career-scoring model passes RESET (`p ≈ 0.97`); logistic P(regular) passes the Box-Tidwell linearity-of-logit check (`p ≈ 0.58`). The returning PPG×GP interaction is retained as a reliability control even though it is not individually significant, because RESET rejects without it.
+- **Multicollinearity:** all VIFs are below 5 (interactions/quadratics are centered). No problematic collinearity.
+- **Heteroskedasticity and residual normality:** both are rejected in the current-season and prospect career-scoring residuals. Rather than relying on classical OLS assumptions, coefficient inference uses player-cluster robust SEs (returning current-season), HC3 (rookie current-season and prospect career-scoring), and all prediction intervals are empirical conformal intervals. No normal-theory prediction intervals are reported.
+- **Dependence:** holdout and CV split by season/draft class; player-cluster covariance handles repeated players across training seasons.
+- **Influence:** no observation has Cook's D > 1; refitting without the top 1% of Cook's D observations moves coefficients by about one robust SE or less; convergence checks pass.
+- **ANOVA:** nested block tests are reported. Because classical ANOVA assumes homoskedastic normal errors, decisions rely on the robust Wald tests; classical F values are included for transparency.
+- **Calibration:** current-season holdout calibration slopes are near 1; the prospect probability holdout is over-predicted in level because 2016–2018 had a lower regular rate than 2008–2015, and that caveat is carried into the report. The 2026 probability model refits on 2008–2018.
+
+These checks are what "the drill" requires here: valid out-of-time evaluation, explicit treatment of violated assumptions, and no pretending that a projection is a certainty.
 
 ---
 
@@ -259,7 +319,7 @@ Override with `python -m nhl_tracker report --season 2024 --top 20 --out reports
 7. **No minimum-games filter is applied in the views/table.** Small samples produce extreme rates. Filter on `games_played`, prior GP, and/or ice time.
 8. **Goalie wins and shutouts are not in MoneyPuck's season summary.** They require game-level data. `player_season_analysis` covers skaters only.
 9. **xG and related metrics are MoneyPuck's model outputs**, not ground truth. `goals_above_expected` and on-ice xG% are useful process signals, not guaranteed forecasts.
-10. **No projection model yet.** The report identifies historical breakouts and compares rookie seasons; it does not forecast future points or adjust for injuries, linemate changes not captured, or regression to the mean.
+10. **Projection models have limits.** The current-season model is a pace projection from Dec 21 data with empirical intervals; it does not model injuries, trades, or lineup changes after the cutoff. The prospect model is a draft-slot/bio prior without junior scoring; the goalie sample is small. Treat both as decision aids alongside scouting and news, not as certainties.
 
 The same warnings are written to `data/clean_report.json` on every build.
 
@@ -267,15 +327,16 @@ The same warnings are written to `data/clean_report.json` on every build.
 
 ## What to investigate next
 
-Now that draft pedigree, role, finishing, on-ice context, and teammate quality sit in one row per player-season, strong next questions are:
+Chunk 3 now has working, validated baselines. Good next improvements are:
 
-- **Opportunity vs. talent:** how much of a breakout is explained by PP ice time and linemate quality versus the player's own shot generation and finishing? Build a simple expected-PPG baseline from prior season + role changes and look at residuals.
-- **Repeatability:** which signals persist year to year (PP share, individual shot rate, on-ice xG%) and which regress (shooting %, on-ice shooting %)? That determines which "breakout" indicators are actually predictive.
-- **Draft-adjusted aging curves:** compare career arcs for draft tiers and undrafted players after controlling for age and games played; identify players who beat their cohort.
-- **Teammate effects:** use `forward_line_pairs` and `player_season_analysis` to estimate whether a player's PPG rises when a higher-scoring linemate joins, while accounting for the fact that good players are paired together.
-- **Fantasy scoring:** map league categories (G, A, PPP, SOG, hits, PIM, blocks; goalie W/SV%/GAA/SO) onto available fields and decide which extra data (game logs for goalie wins/shutouts; game-by-game data for streaks and per-game consistency) is worth adding next.
+- **Richer prospect inputs:** add junior/NCAA/SHL/Liiga scoring, age-adjusted production, draft combine testing, and team/league strength. Draft slot alone is a strong prior but leaves most prospect variance unexplained.
+- **More historical cutoff seasons:** the 2008-2024 combined game-log ZIP is large (~366 MB); pulling additional seasons would increase current-season training data and allow testing whether model coefficients are stable across eras.
+- **Injury / availability modeling:** model games played after the cutoff (and goalie starts) so projections become expected ROS points rather than rate × team games.
+- **Model comparison:** benchmark the final OLS/logit models against regularized regression and gradient boosting with grouped CV; adopt a more complex model only if it beats the validated baselines out of time.
+- **Teammate effects / lineup context:** use current game logs and line data to estimate linemate effects without leakage, and add power-play unit/teammate quality at the cutoff.
+- **Fantasy scoring:** map league categories (G, A, PPP, SOG, hits, PIM, blocks; goalie W/SV%/GAA/SO) onto available fields and add game-level goalie/team logs for wins and shutouts.
 
-Before modeling, decide on minimum-GP thresholds, how to treat shortened seasons, whether to include the in-progress season, and how to handle traded players/linemate stints.
+Before changing the models, keep the same discipline: season/draft-class-grouped validation, explicit assumption checks, and uncertainty intervals.
 
 ---
 
@@ -290,14 +351,22 @@ nhl_tracker/
 ├── nhl_players.py   # targeted NHL player-detail enrichment (missing/ambiguous players)
 ├── analysis.py      # player_season_analysis table (teammate quality, draft, rookies)
 ├── insights.py      # breakout/rookie Markdown report from SQLite
+├── game_logs.py     # cached MoneyPuck skater game logs + Dec-21 cutoff snapshots
+├── model_utils.py   # shared metrics, conformal quantiles, smearing, formatting
+├── current_model.py # current-season projection model, diagnostics, validation, 2026 predictions
+├── prospect_model.py# draft prospect logistic + career-scoring models, diagnostics, 2026 ranks
+├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction tables
 ├── validation.py    # checks + clean_report.json
 ├── database.py      # SQLite writer, indexes, metadata, atomic replace
-└── cli.py           # build and report commands
+└── cli.py           # build, report, and model commands
 sql/
 ├── views.sql        # analysis views (incl. player_draft, rookie_seasons)
 └── example_queries.sql
 reports/
-└── breakout_rookie_report.md
+├── breakout_rookie_report.md
+├── prediction_report.md
+├── predictions/     # current-season and draft-prospect CSV projections
+└── model_diagnostics/ # calibration and holdout plots
 tests/               # offline unit tests + synthetic DB tests + snapshot integration tests
 ```
 
@@ -307,4 +376,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-31 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, and integration checks against the locally built snapshot (skipped automatically if `data/nhl.db` is absent).
+39 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
