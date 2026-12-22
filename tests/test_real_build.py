@@ -137,5 +137,15 @@ def test_prediction_artifacts_if_present(con):
     assert (current["projected_ros_points"] <= current["pi80_high_ros_points"]).all()
     assert len(prospect) == 223
     assert {"p_nhl_regular_100gp", "expected_career_ppg_unconditional", "p_goalie_50gp"}.issubset(prospect.columns)
+    assert {"has_ncaa_pre_draft", "ncaa_career_ppg_rel", "combine_perf_score"}.issubset(prospect.columns)
+    assert "NCAA and NHL Combine enrichment" in text
     assert con.execute("SELECT COUNT(*) FROM current_season_projections").fetchone()[0] == len(current)
     assert con.execute("SELECT COUNT(*) FROM draft_prospect_projections").fetchone()[0] == len(prospect)
+    tables = {
+        row[0]
+        for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    if "ncaa_skater_seasons" in tables:
+        assert con.execute("SELECT COUNT(*) FROM ncaa_skater_seasons").fetchone()[0] > 25000
+    if "combine_top10_results" in tables:
+        assert con.execute("SELECT COUNT(*) FROM combine_top10_results").fetchone()[0] > 1000

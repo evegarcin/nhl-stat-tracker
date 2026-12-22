@@ -341,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
     model.add_argument(
         "--refresh",
         action="store_true",
-        help="Re-download the six MoneyPuck skater game-log ZIPs (cached otherwise).",
+        help="Re-download all model inputs: game logs, NCAA stats, and combine data.",
     )
     model.add_argument(
         "--delay",

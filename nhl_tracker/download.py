@@ -69,6 +69,11 @@ def validate_payload(
     if not content:
         raise PayloadError("empty response")
 
+    if expect == "pdf":
+        if not content.lstrip().startswith(b"%PDF"):
+            raise PayloadError("response is not a PDF document")
+        return None
+
     if expect == "zip":
         buffer = io.BytesIO(content)
         if not zipfile.is_zipfile(buffer):
@@ -85,9 +90,7 @@ def validate_payload(
     if expect == "html":
         head = content[:30000].decode("utf-8", errors="replace").lower()
         if "<html" not in head and "<!doctype html" not in head:
-            raise PayloadError("response does not look like the MoneyPuck HTML page")
-        if "moneypuck" not in head:
-            raise PayloadError("HTML page does not mention MoneyPuck")
+            raise PayloadError("response does not look like an HTML page")
         return None
 
     # CSV and text responses: catch HTML pages (including soft blocks served as 200).
@@ -185,6 +188,7 @@ class PoliteDownloader:
     ) -> tuple[bytes, dict[str, str]]:
         accept = {
             "zip": "application/zip, application/octet-stream",
+            "pdf": "application/pdf, application/octet-stream",
             "html": "text/html,application/xhtml+xml",
             "csv": "text/csv, text/plain, */*",
             "text": "text/plain, */*",
@@ -357,6 +361,8 @@ def download_all(
 
     LOGGER.info("Fetching MoneyPuck download page: %s", LANDING_URL)
     page_bytes, page_headers = downloader.get(LANDING_URL, expect="html")
+    if b"moneypuck" not in page_bytes[:50000].lower():
+        raise DownloadError("MoneyPuck landing page did not mention MoneyPuck")
     page_path = raw_dir / "data.htm"
     _atomic_write(page_path, page_bytes)
     landing_source = SourceFile(

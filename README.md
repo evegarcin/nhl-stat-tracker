@@ -2,13 +2,14 @@
 
 A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/data.htm) season and game-log data and [NHL.com](https://www.nhl.com/) draft data into a clean SQLite database and calibrated projections for fantasy-hockey research: player career arcs, teammate context, draft pedigree, breakouts, rookie-season comparisons, current-season projections, and draft-prospect projections.
 
-**Built in chunks. Chunks 1–3 are complete:**
+**Built in chunks. Chunks 1–4 are complete:**
 
 1. **Chunk 1 — MoneyPuck pipeline:** scrape, clean, validate, and load season-level skater/goalie/team/line data.
 2. **Chunk 2 — analysis + draft context:** NHL draft picks matched to MoneyPuck players, targeted NHL player-detail enrichment, a `player_season_analysis` table, and a generated breakout/rookie report.
 3. **Chunk 3 — prediction models:** cutoff-validated current-season projections from skater game logs, plus draft-prospect regular-status and career-scoring models with assumption checks, ANOVA/Wald block tests, and conformal intervals.
+4. **Chunk 4 — NCAA + combine enrichment:** scraped/cached NCAA D-I men's hockey skater stats (2005-06 → 2025-26) and NHL Scouting Combine top-10 results (2008–2018 + official 2026 PDF), matched them to draft picks, and tested them as prospect features. They did **not** improve out-of-time validation, so the baseline models remain final; the data and features are kept as scouting context tables/columns.
 
-> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`). This project is not affiliated with MoneyPuck, NHL.com, or the NHL.
+> **Data credits:** Season stats, expected goals, game logs, and 5-on-5 line/pair data come from **MoneyPuck.com** (free for non-commercial use; credit MoneyPuck.com wherever the data is shown). Draft picks and player-detail enrichment come from the **official NHL.com API** (`api-web.nhle.com`); the 2026 combine results come from the official NHL media PDF. Historical combine top-10 lists are compiled from **Topend Sports**; NCAA D-I men's hockey stats come from the **College Hockey News** archive. This project is not affiliated with MoneyPuck, NHL.com, the NHL, Topend Sports, or College Hockey News.
 
 ---
 
@@ -38,7 +39,8 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **Current-season projections (2026-27):** caches six MoneyPuck skater game-log ZIPs (2021-22 → 2026-27, ~123 MB) and recreates the Dec 21 information set for each season. Four seasons train, 2025-26 is held out, and the final models refit on five seasons. Targets rest-of-season points per remaining team game with separate returning-player and rookie/no-prior models.
 - **Draft prospect projections (2026 class):** logistic regression for P(skater becomes a 100+ GP regular), OLS on log1p era-adjusted career scoring among regulars, and a separate P(goalie plays 50+ NHL games) model. Picks from 2008-2018 (at least eight seasons of follow-up) train/validate the models.
 - **Assumption checks and validation:** linearity (RESET / Box-Tidwell), multicollinearity (VIF, condition number), homoskedasticity (Breusch-Pagan), residual normality (Jarque-Bera), dependence/clustering, influence (Cook's D + refit sensitivity), calibration, grouped out-of-time validation, leave-one-season-out CV, and conformal prediction intervals. Heteroskedasticity/non-normality are handled with robust covariance and conformal intervals, not ignored.
-- **Outputs:** `reports/prediction_report.md`, `reports/predictions/*.csv`, `reports/model_diagnostics/*.png`, plus SQLite tables `current_season_projections` and `draft_prospect_projections`.
+- **NCAA + combine research enrichment:** caches 21 NCAA D-I seasons (29,736 skater-seasons, 2005-06 → 2025-26) and 1,428 combine top-10 rows (2008–2018 top-10 pages + official 2026 results PDF). Pre-draft NCAA features match 85 of 2,081 skater picks in the 2008–2018 modeling window; combine performance top-10s match 460. Both blocks were tested as additions to the prospect probability and career-scoring models and **not retained** because holdout/CV metrics did not improve (details in report §2.5). The features remain in `draft_prospect_projections.csv` and SQLite tables `ncaa_skater_seasons` and `combine_top10_results`.
+- **Outputs:** `reports/prediction_report.md`, `reports/predictions/*.csv`, `reports/model_diagnostics/*.png`, plus SQLite tables `current_season_projections`, `draft_prospect_projections`, `ncaa_skater_seasons`, and `combine_top10_results`.
 
 ### Snapshot from the latest build (2026-12-22)
 
@@ -55,9 +57,11 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 | `nhl_player_details` | 134 targeted player lookups |
 | `player_season_analysis` | 17,103 |
 | `current_season_projections` (model output) | 690 skaters with ≥ 10 GP at Dec 21, 2026 |
-| `draft_prospect_projections` (model output) | 223 projectable 2026 picks (191 skaters + 32 goalies) |
-| `data/nhl.db` | ~216 MB |
-| `data/raw/` | ~174 MB (including ~123 MB of cached game logs) |
+| `draft_prospect_projections` (model output) | 223 projectable 2026 picks (191 skaters + 32 goalies), incl. NCAA/combine context |
+| `ncaa_skater_seasons` (research input) | 29,736 NCAA D-I skater-seasons (2005-06 → 2025-26) |
+| `combine_top10_results` (research input) | 1,428 combine top-10 rows (2008–2018 + 2026) |
+| `data/nhl.db` | ~215 MB |
+| `data/raw/` | ~194 MB (game logs ~123 MB, NCAA ~18 MB, combine ~1 MB) |
 
 MoneyPuck's data timestamp at this snapshot was **2026-12-22 06:51 ET**. `2008-09` through `2025-26` are treated as complete; `2026-27` is **in progress** and is excluded from the breakout report's full-season leaderboards. The current-season model explicitly uses the in-progress 2026-27 snapshot through games of Dec 21, 2026.
 
@@ -85,7 +89,7 @@ python -m nhl_tracker report --season 2024 --top 20
 # Fit/validate prediction models from cached DB + game logs -> reports/prediction_report.md + CSVs
 python -m nhl_tracker model
 
-# Re-download the six game-log ZIPs, then refit predictions
+# Re-download all model inputs (game logs, NCAA stats, combine data), then refit
 python -m nhl_tracker model --refresh
 
 # Request spacing / custom paths
@@ -93,13 +97,13 @@ python -m nhl_tracker build --refresh --delay 2.5 --nhl-delay 1.5 --db data/nhl.
 python -m nhl_tracker model --report reports/prediction_report.md
 ```
 
-Run from the repository root. A **cold** `build` makes about 200 small requests (16 MoneyPuck, 48 draft classes, 134 player details) and takes a few minutes with the default spacing; a cached rebuild takes roughly 15 seconds. The first `model` run adds six game-log ZIP requests (~123 MB); after that it uses cache and runs in roughly 12 seconds. Failed/rate-limited requests are retried with backoff, and NHL player lookups that repeatedly fail are recorded as unavailable rather than retried forever.
+Run from the repository root. A **cold** `build` makes about 200 small requests (16 MoneyPuck, 48 draft classes, 134 player details) and takes a few minutes with the default spacing; a cached rebuild takes roughly 15 seconds. The first `model` run adds six game-log ZIP requests (~123 MB), 21 NCAA season pages, and 12 combine result pages/PDF (39 requests total) and takes a couple of minutes with the default spacing; a cached model run takes roughly 35 seconds. Failed/rate-limited requests are retried with backoff, and NHL player lookups that repeatedly fail are recorded as unavailable rather than retried forever.
 
 ### Outputs
 
 ```text
 data/
-├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/ caches (gitignored)
+├── raw/                          # MoneyPuck, nhl_draft/, nhl_players/, game_logs/, ncaa/, combine/ caches (gitignored)
 ├── nhl.db                        # SQLite database incl. prediction tables (gitignored)
 └── clean_report.json             # validation checks, counts, caveats (gitignored)
 reports/
@@ -188,7 +192,8 @@ Run `python -m nhl_tracker model` after `build`. The full report is `reports/pre
 - **Outcome window:** picks 2008–2018 (career outcomes through 2025-26; at least eight seasons of follow-up). Skater regular = 100+ NHL games; goalie regular = 50+ NHL games.
 - **Skater P(regular):** logistic regression on `ln(overall pick)` only. Position/size terms improved in-sample fit but not out-of-time AUC/Brier and produced counterintuitive size signs, so the simpler model was kept. Holdout 2016–2018 AUC 0.853, Brier 0.134; grouped CV AUC 0.787. The holdout had a lower base rate than training, so probabilities may be a few points optimistic if that lower base rate persists.
 - **Career scoring if regular:** OLS of `log1p(career_ppg_rel)` on centered `ln(overall pick)` plus its square, defenceman status, height, and weight; Duan smearing back-transforms to the original scale. `career_ppg_rel` is career points divided by points expected from league-average scoring in the seasons played, then converted to the 2025-26 scoring environment (league average 0.472 points per game). Holdout R² 0.260 vs 0.184 for a draft-slot-only baseline; grouped CV R² 0.324.
-- **Prospect summary:** `P(regular) × projected career PPG if regular` is an unconditional expected career scoring rate. It is a prior based on draft slot and draft-time bio data — no junior/NCAA production, combine testing, or team context — so use it alongside scouting, not as a standalone board.
+- **Prospect summary:** `P(regular) × projected career PPG if regular` is an unconditional expected career scoring rate. It is a prior based on draft slot and draft-time bio data; NCAA pre-draft scoring and combine top-10 finishes were tested and not retained (see below), so use it alongside scouting, not as a standalone board.
+- **NCAA + combine enrichment (tested, not retained):** NCAA D-I stats (College Hockey News archive, 29,736 skater-seasons, 2005-06 → 2025-26) and combine top-10 results (Topend Sports 2008–2018 + official NHL 2026 PDF; 1,428 rows) were matched to picks. In the 2008–2018 modeling window, 85 / 2,081 skater picks have pre-draft NCAA seasons and 460 have combine performance top-10s. Candidate models adding combine score and/or NCAA features gave no meaningful out-of-time improvement — e.g., P(regular) holdout AUC 0.853 baseline vs 0.849 combine-only / 0.852 NCAA-only / 0.848 both; career-scoring holdout R² 0.260 baseline vs 0.259–0.263 enriched, while grouped CV R² slipped from 0.324 to 0.315–0.320 and extra-block F-tests were non-significant. Baseline models remain final; NCAA/combine values are included as scouting-context columns in the 2026 CSV and in database tables. Coverage, not concept, is the binding constraint: only ~4% of picks have pre-draft NCAA data, and combine data are top-10 lists rather than complete invitee results.
 - **Goalies:** logistic regression on `ln(overall pick)` only for P(50+ NHL games); holdout AUC 0.772, Brier 0.145, grouped CV AUC 0.761. Small sample (67 regular events), regular-status prior only; no save-percentage or fantasy-points projection.
 - **2026 leaders (skaters, expected career PPG):** Gavin McKenna (1.16), Ivar Stenberg (0.87), Caleb Malhotra (0.74), Viggo Bjorck (0.61), Wyatt Cullen (0.51). Full rankings are in the CSV and report.
 
@@ -225,6 +230,8 @@ These checks are what "the drill" requires here: valid out-of-time evaluation, e
 | `player_season_analysis` | one row per skater-season | `(season, player_id)` |
 | `seasons` | one row per season | `season` |
 | `metadata` | key/value provenance, credit, definitions, and caveats | `key` |
+| `ncaa_skater_seasons` | NCAA D-I men's skater × season (from `model`; 2005-06 → 2025-26) | indexed on `(season_end, name_key)` |
+| `combine_top10_results` | draft year × combine test × top-10 player (from `model`) | indexed on `(draft_year, test_group, name_key)` |
 
 `situation` is `all`, `5on5`, `5on4` (power play), `4on5` (penalty kill), or `other`. `line_seasons` has only `5on5` rows; `position` is `line` (three forwards) or `pairing` (two defencemen).
 
@@ -327,9 +334,9 @@ The same warnings are written to `data/clean_report.json` on every build.
 
 ## What to investigate next
 
-Chunk 3 now has working, validated baselines. Good next improvements are:
+Chunks 3–4 now have validated baselines plus an honest null result on sparse NCAA/combine enrichment. Good next improvements are:
 
-- **Richer prospect inputs:** add junior/NCAA/SHL/Liiga scoring, age-adjusted production, draft combine testing, and team/league strength. Draft slot alone is a strong prior but leaves most prospect variance unexplained.
+- **Richer prospect inputs at scale:** full historical combine values for all invitees (not just top-10 lists), plus junior/CHL/USHL/SHL/Liiga scoring and age-adjusted production. The 85-pick pre-draft NCAA sample and sparse combine lists were too thin to move out-of-time validation; broader coverage is the unlock. Draft slot alone remains a strong prior but leaves most prospect variance unexplained.
 - **More historical cutoff seasons:** the 2008-2024 combined game-log ZIP is large (~366 MB); pulling additional seasons would increase current-season training data and allow testing whether model coefficients are stable across eras.
 - **Injury / availability modeling:** model games played after the cutoff (and goalie starts) so projections become expected ROS points rather than rate × team games.
 - **Model comparison:** benchmark the final OLS/logit models against regularized regression and gradient boosting with grouped CV; adopt a more complex model only if it beats the validated baselines out of time.
@@ -354,8 +361,10 @@ nhl_tracker/
 ├── game_logs.py     # cached MoneyPuck skater game logs + Dec-21 cutoff snapshots
 ├── model_utils.py   # shared metrics, conformal quantiles, smearing, formatting
 ├── current_model.py # current-season projection model, diagnostics, validation, 2026 predictions
-├── prospect_model.py# draft prospect logistic + career-scoring models, diagnostics, 2026 ranks
-├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction tables
+├── prospect_model.py# draft prospect logistic + career-scoring models, enrichment tests, 2026 ranks
+├── ncaa.py          # NCAA D-I skater stats cache, parser, school/name matching, pre-draft features
+├── combine.py       # combine top-10 cache/parsers (Topend Sports + official 2026 PDF) and features
+├── model_report.py  # orchestrates model run, writes report/CSVs/plots/SQLite prediction/research tables
 ├── validation.py    # checks + clean_report.json
 ├── database.py      # SQLite writer, indexes, metadata, atomic replace
 └── cli.py           # build, report, and model commands
@@ -376,4 +385,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-39 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).
+45 tests pass. They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if the local data is absent).

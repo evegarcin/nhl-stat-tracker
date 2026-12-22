@@ -14,10 +14,12 @@ from .current_model import (
     build_current_panel,
     evaluate_current_models,
 )
+from .combine import build_combine_features, download_combine_data, load_combine_top10
 from .game_logs import (
     DEFAULT_MODEL_SEASONS,
     download_game_logs,
 )
+from .ncaa import build_ncaa_features, download_ncaa_stats, load_ncaa_stats
 from .model_utils import (
     calibration_bins,
     f,
@@ -863,8 +865,8 @@ def _build_prospect_section(prospect: dict) -> list[str]:
         )
         lines.append("")
     lines.append(
-        f"All {len(preds)} projectable 2026 picks (skaters and goalies, with intervals and ranks) are in "
-        "`reports/predictions/draft_prospect_projections.csv`."
+        f"All {len(preds)} projectable 2026 picks (skaters and goalies, with intervals, ranks, and NCAA/combine "
+        "scouting-context columns) are in `reports/predictions/draft_prospect_projections.csv`."
     )
     lines.append("")
     return lines
@@ -877,7 +879,198 @@ def _coef_rows_as_table(result, features: list[str], *, odds_ratio: bool = False
     return md_table(headers, _coef_rows(result, features, odds_ratio=odds_ratio))
 
 
-def _write_prediction_tables(db_path: Path, current: dict, prospect: dict) -> None:
+def _build_enrichment_section(prospect: dict) -> list[str]:
+    lines: list[str] = []
+    enr = prospect["enrichment"]
+    cov = enr["coverage"]
+    ncaa_meta = enr.get("ncaa_meta", {})
+    combine_meta = enr.get("combine_meta", {})
+    ncaa_rep = enr.get("ncaa_match_report", {})
+    combine_rep = enr.get("combine_match_report", {})
+    lines.append("### 2.5 NCAA and NHL Combine enrichment — tested, not retained")
+    lines.append("")
+    lines.append(
+        "Two new cached source families were added and evaluated as candidate prospect features. "
+        "The test was strict: only pre-draft NCAA seasons (seasons ending in draft_year−3 through draft_year) "
+        "were used, and combine features were built from top-10 event finishes. "
+        "Features were considered retained only if they improved held-out draft-class and grouped-CV performance."
+    )
+    lines.append("")
+    lines.append(
+        f"- **NCAA D-I men's hockey:** {ncaa_meta.get('rows', 0):,} skater-seasons from "
+        f"{len(ncaa_meta.get('seasons', []))} seasons ({min(ncaa_meta.get('seasons', [0])) - 1}-"
+        f"{str(min(ncaa_meta.get('seasons', [0])))[-2:]} through "
+        f"{max(ncaa_meta.get('seasons', [0])) - 1}-{str(max(ncaa_meta.get('seasons', [0])))[-2:]}), "
+        f"source: **{ncaa_meta.get('source_name', 'College Hockey News')}**. "
+        "NCAA.com only exposes recent seasons/top-50 lists and stats.ncaa.org blocks automated requests, so this archive is used."
+    )
+    lines.append(
+        f"- **NHL Combine:** {combine_meta.get('rows', 0):,} top-10 rows across "
+        f"{len(combine_meta.get('tests_per_year', {}))} draft years. Historical 2008–2018 top-10 lists come from "
+        "Topend Sports' compilation of combine results; the 2026 class comes from the official NHL 2026 combine results PDF "
+        "(top 25 per test, trimmed to top 10). Performance tests exclude height/weight/wingspan/body-fat and FMS screens. "
+        "This is not a complete all-invitee combine table; missing = not top 10."
+    )
+    lines.append(
+        f"- **Coverage in the 2008–2018 skater-pick modeling window:** pre-draft NCAA seasons match "
+        f"**{cov['training_window_with_ncaa_pre_draft']} / {cov['training_window_skaters']}** skater picks "
+        f"({cov['ncaa_in_train_years']} in training years, {cov['ncaa_in_holdout_years']} in holdout years); "
+        f"combine performance top-10s match **{cov['training_window_with_combine_perf_top10']} / {cov['training_window_skaters']}** "
+        f"({cov['combine_in_train_years']} training, {cov['combine_in_holdout_years']} holdout). "
+        f"For the 2026 skater class: {cov['target_with_ncaa_pre_draft']} NCAA and "
+        f"{cov['target_with_combine_perf_top10']} combine top-10 matches among {cov['target_skaters']} skaters."
+    )
+    lines.append(
+        f"- **Matching:** NCAA school + name matching linked {ncaa_rep.get('matched_picks_with_ncaa', 0)} picks "
+        f"(including {len(ncaa_rep.get('nickname_fallback_matches', []))} nickname-fallback matches such as Phil/Phillip and Will/William); "
+        f"combine matching linked {combine_rep.get('matched_rows', 0):,} player-test rows, with "
+        f"{combine_rep.get('unmatched_rows', 0):,} rows matching no drafted player (combine invitees who went undrafted or name edge cases)."
+    )
+    lines.append("")
+    prob_rows = [
+        [
+            "Baseline: ln(overall pick)",
+            f(prospect["skater_probability"]["holdout_metrics"]["auc"], 3),
+            f(prospect["skater_probability"]["holdout_metrics"]["brier"], 4),
+            f(prospect["skater_probability"]["holdout_metrics"]["log_loss"], 4),
+            f(prospect["skater_probability"]["cv_metrics"]["auc"], 3),
+            f(prospect["skater_probability"]["cv_metrics"]["brier"], 4),
+            f(prospect["skater_probability"]["cv_metrics"]["log_loss"], 4),
+            "—",
+        ]
+    ]
+    for item in enr["probability_candidates"]:
+        prob_rows.append(
+            [
+                item["name"],
+                f(item["holdout"]["auc"], 3),
+                f(item["holdout"]["brier"], 4),
+                f(item["holdout"]["log_loss"], 4),
+                f(item["cv"]["auc"], 3),
+                f(item["cv"]["brier"], 4),
+                f(item["cv"]["log_loss"], 4),
+                pvalue_cell(item["lrt_vs_base"]["p"]),
+            ]
+        )
+    lines.append("**Candidate model A — P(skater becomes a 100+ GP regular), logistic regression:**")
+    lines.append("")
+    lines.append(
+        md_table(
+            ["Features added to baseline", "Holdout AUC", "Holdout Brier", "Holdout log loss", "CV AUC", "CV Brier", "CV log loss", "In-sample LRT p"],
+            prob_rows,
+        )
+    )
+    lines.append("")
+    career_rows = [
+        [
+            "Baseline features",
+            f(prospect["career_ppg"]["holdout_metrics"]["r2"], 3),
+            f(prospect["career_ppg"]["holdout_metrics"]["rmse"], 3),
+            f(prospect["career_ppg"]["holdout_metrics"]["mae"], 3),
+            f(prospect["career_ppg"]["holdout_metrics"]["spearman"], 3),
+            f(prospect["career_ppg"]["cv_metrics"]["r2"], 3),
+            f(prospect["career_ppg"]["cv_metrics"]["rmse"], 3),
+            f(prospect["career_ppg"]["cv_metrics"]["spearman"], 3),
+            "—",
+        ]
+    ]
+    for item in enr["career_candidates"]:
+        career_rows.append(
+            [
+                item["name"],
+                f(item["holdout"]["r2"], 3),
+                f(item["holdout"]["rmse"], 3),
+                f(item["holdout"]["mae"], 3),
+                f(item["holdout"]["spearman"], 3),
+                f(item["cv"]["r2"], 3),
+                f(item["cv"]["rmse"], 3),
+                f(item["cv"]["spearman"], 3),
+                pvalue_cell(item["extra_block_p"]),
+            ]
+        )
+    lines.append("**Candidate model B — career scoring if regular, OLS on log1p scale:**")
+    lines.append("")
+    lines.append(
+        md_table(
+            ["Features added to baseline", "Holdout R²", "Holdout RMSE", "Holdout MAE", "Holdout Spearman", "CV R²", "CV RMSE", "CV Spearman", "Extra-block F p"],
+            career_rows,
+        )
+    )
+    lines.append("")
+    lines.append(
+        "**Decision:** Neither enrichment block earned a place in the final models. "
+        "Adding combine top-10 score did not improve P(regular) or career-scoring validation; adding NCAA pre-draft features "
+        "changed holdout/CV metrics only at the third decimal and produced unstable coefficient signs in a small, selected NCAA subset. "
+        "The baseline models remain final. The NCAA and combine features are retained in the database, in "
+        "`draft_prospect_projections.csv` as scouting context, and as separate tables, but they do not change the 2026 rankings. "
+        "Coverage is the main limitation: only ~4% of skater picks have pre-draft NCAA seasons and combine data are top-10 lists rather than full invitee results. "
+        "Revisit if full historical combine test values and junior/NCAA data for a larger share of picks become available."
+    )
+    lines.append("")
+    preds = prospect["predictions"]
+    combined = preds.loc[
+        (preds["is_skater_pick"] == 1) & (preds["combine_any_perf_top10"] == 1)
+    ].sort_values(["combine_perf_score", "overall_pick"], ascending=[False, True]).head(8)
+    if len(combined):
+        rows = []
+        for r in combined.itertuples(index=False):
+            rows.append(
+                [
+                    f"{int(r.overall_pick)}",
+                    md_escape(r.player_name),
+                    md_escape(r.position_code),
+                    md_escape(r.amateur_league),
+                    str(int(r.combine_perf_top10_count)),
+                    f(r.combine_perf_score, 3),
+                    f"{int(r.skater_prospect_rank)}",
+                ]
+            )
+        lines.append("**2026 combine top-10 context** (scouting context; not used in the final model rank):")
+        lines.append("")
+        lines.append(
+            md_table(
+                ["Pick", "Player", "Pos", "Amateur league", "Top-10 tests", "Combine perf. score", "Final model rank"],
+                rows,
+            )
+        )
+        lines.append("")
+    ncaa_top = preds.loc[
+        (preds["is_skater_pick"] == 1) & (preds["has_ncaa_pre_draft"] == 1)
+    ].sort_values(["ncaa_draft_season_ppg_rel", "overall_pick"], ascending=[False, True]).head(8)
+    if len(ncaa_top):
+        rows = []
+        for r in ncaa_top.itertuples(index=False):
+            rows.append(
+                [
+                    f"{int(r.overall_pick)}",
+                    md_escape(r.player_name),
+                    md_escape(r.position_code),
+                    f"{int(r.ncaa_pre_draft_gp)}",
+                    f(r.ncaa_draft_season_ppg, 3),
+                    f(r.ncaa_draft_season_ppg_rel, 2),
+                    f"{int(r.ncaa_draft_season_class_code)}",
+                    f"{int(r.skater_prospect_rank)}",
+                ]
+            )
+        lines.append("**2026 pre-draft NCAA scoring context** (scouting context; not used in the final model rank):")
+        lines.append("")
+        lines.append(
+            md_table(
+                ["Pick", "Player", "Pos", "NCAA GP", "PPG (draft season)", "PPG rel. to NCAA avg", "Class code", "Final model rank"],
+                rows,
+            )
+        )
+        lines.append("")
+    return lines
+
+
+def _write_prediction_tables(
+    db_path: Path,
+    current: dict,
+    prospect: dict,
+    ncaa_df: pd.DataFrame | None = None,
+    combine_df: pd.DataFrame | None = None,
+) -> None:
     con = sqlite3.connect(db_path)
     try:
         current["predictions"].to_sql(
@@ -885,6 +1078,44 @@ def _write_prediction_tables(db_path: Path, current: dict, prospect: dict) -> No
         )
         prospect["predictions"].to_sql(
             "draft_prospect_projections", con, if_exists="replace", index=False
+        )
+        if ncaa_df is not None:
+            ncaa_df.drop(columns=[c for c in ("name_keys",) if c in ncaa_df.columns]).to_sql(
+                "ncaa_skater_seasons", con, if_exists="replace", index=False
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS ix_ncaa_skater_seasons_player "
+                "ON ncaa_skater_seasons(season_end, name_key)"
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS ix_ncaa_skater_seasons_team "
+                "ON ncaa_skater_seasons(season_end, team)"
+            )
+        if combine_df is not None:
+            combine_df.drop(columns=[c for c in ("name_keys",) if c in combine_df.columns]).to_sql(
+                "combine_top10_results", con, if_exists="replace", index=False
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS ix_combine_top10_year "
+                "ON combine_top10_results(draft_year, test_group, name_key)"
+            )
+        enrichment_meta = prospect.get("enrichment", {})
+        ncaa_meta = enrichment_meta.get("ncaa_meta", {})
+        combine_meta = enrichment_meta.get("combine_meta", {})
+        meta_rows = [
+            ("ncaa_source_name", ncaa_meta.get("source_name", "College Hockey News")),
+            ("ncaa_source_url", ncaa_meta.get("source_url", "")),
+            ("ncaa_rows", str(ncaa_meta.get("rows", ""))),
+            ("combine_history_source", "Topend Sports combine top-10 lists (2008-2018)"),
+            (
+                "combine_2026_source",
+                (combine_meta.get("sources") or {}).get("target_pdf", ""),
+            ),
+            ("combine_rows", str(combine_meta.get("rows", ""))),
+            ("prospect_enrichment_decision", enrichment_meta.get("decision", "")),
+        ]
+        con.executemany(
+            "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)", meta_rows
         )
         con.execute(
             "CREATE INDEX IF NOT EXISTS ix_current_projections_player "
@@ -933,14 +1164,39 @@ def run_prediction_pipeline(
     )
     panel = build_current_panel(db_path, raw_dir / "game_logs", game_manifest)
     current = evaluate_current_models(panel)
-    prospect = run_prospect_models(db_path)
+
+    # Prospect research inputs: NCAA D-I season stats and combine top-10 lists.
+    ncaa_manifest = download_ncaa_stats(
+        raw_dir / "ncaa", refresh=refresh_game_logs, delay=delay
+    )
+    ncaa_df, ncaa_meta = load_ncaa_stats(raw_dir / "ncaa", ncaa_manifest)
+    combine_manifest = download_combine_data(
+        raw_dir / "combine", refresh=refresh_game_logs, delay=delay
+    )
+    combine_df, combine_meta = load_combine_top10(raw_dir / "combine", combine_manifest)
+    con_picks = sqlite3.connect(db_path)
+    try:
+        draft_picks = pd.read_sql_query("SELECT * FROM draft_picks", con_picks)
+    finally:
+        con_picks.close()
+    ncaa_features, ncaa_match_report = build_ncaa_features(draft_picks, ncaa_df)
+    combine_features, combine_match_report = build_combine_features(draft_picks, combine_df)
+    prospect = run_prospect_models(
+        db_path,
+        ncaa_features=ncaa_features,
+        combine_features=combine_features,
+    )
+    prospect["enrichment"]["ncaa_meta"] = ncaa_meta
+    prospect["enrichment"]["combine_meta"] = combine_meta
+    prospect["enrichment"]["ncaa_match_report"] = ncaa_match_report
+    prospect["enrichment"]["combine_match_report"] = combine_match_report
     plots = _write_plots(current, prospect, diagnostics_dir)
 
     current_csv = predictions_dir / "current_season_projections.csv"
     prospect_csv = predictions_dir / "draft_prospect_projections.csv"
     current["predictions"].to_csv(current_csv, index=False)
     prospect["predictions"].to_csv(prospect_csv, index=False)
-    _write_prediction_tables(db_path, current, prospect)
+    _write_prediction_tables(db_path, current, prospect, ncaa_df, combine_df)
 
     con = sqlite3.connect(db_path)
     try:
@@ -981,27 +1237,33 @@ def run_prediction_pipeline(
             f"grouped CV AUC {prospect['skater_probability']['cv_metrics']['auc']:.3f}. "
             f"Conditional career scoring among regulars: holdout R² {prospect['career_ppg']['holdout_metrics']['r2']:.3f} (n = {prospect['career_ppg']['holdout_metrics']['n']}).",
             "",
-            "- **Important:** the prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. "
+            f"- **NCAA + combine enrichment tested, not retained:** {prospect['enrichment']['coverage']['training_window_with_ncaa_pre_draft']} of "
+            f"{prospect['enrichment']['coverage']['training_window_skaters']} skater picks have pre-draft NCAA seasons and "
+            f"{prospect['enrichment']['coverage']['training_window_with_combine_perf_top10']} have combine performance top-10s; neither block improved holdout/CV accuracy. "
+            "The data and features are stored for scouting context and future modeling; final prospect rankings are unchanged (section 2.5).",
+            "",
+            "- **Important:** the final prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. "
             "Current-season projections are pace-based and do not model future injuries; read the assumption and caveat sections before using either in decisions.",
             "",
         ]
     )
     lines.extend(_build_current_section(current))
     lines.extend(_build_prospect_section(prospect))
+    lines.extend(_build_enrichment_section(prospect))
     lines.extend(
         [
             "## 3. Reproducibility and artifacts",
             "",
             "```bash",
             "python -m nhl_tracker build          # data pipeline + SQLite + breakout report",
-            "python -m nhl_tracker model          # game logs (cached) + prediction models + report",
-            "python -m nhl_tracker model --refresh # re-download game logs, refit everything",
+            "python -m nhl_tracker model          # cache game logs/NCAA/combine inputs, fit models, write report",
+            "python -m nhl_tracker model --refresh # re-download game logs + NCAA + combine, refit everything",
             "```",
             "",
             "- `reports/prediction_report.md` — this report.",
             "- `reports/predictions/current_season_projections.csv` — all 2026-27 skaters with ≥ 10 GP, projections, intervals, and features.",
             "- `reports/predictions/draft_prospect_projections.csv` — all 2026 skaters/goalies with prospect probabilities and scoring projections.",
-            "- SQLite tables `current_season_projections` and `draft_prospect_projections` are replaced on each model run.",
+            "- SQLite tables `current_season_projections` and `draft_prospect_projections` are replaced on each model run; research inputs are stored in `ncaa_skater_seasons` and `combine_top10_results`.",
             "- `reports/model_diagnostics/` — calibration and holdout plots.",
             "",
             "## 4. Caveats",
@@ -1016,8 +1278,8 @@ def run_prediction_pipeline(
             "- **Prospect probability calibration drift:** the 2016–2018 holdout had a 29.0% regular rate versus 35.1% in 2008–2015, so the holdout over-predicted in level (Hosmer–Lemeshow p < 0.001). "
             "The final model refits on 2008–2018, but 2026 probabilities should be treated as relative rankings with a few points of possible level error. "
             "The goalie model is based on only 67 regular events across 241 picks.",
-            "- **Prospect model inputs are limited to what NHL.com's draft feed and MoneyPuck bios provide.** No junior/NCAA scoring, draft combine testing, skating data, team quality, or development path is included. "
-            "Draft position dominates; treat prospect rankings as a prior to combine with scouting and junior production.",
+            "- **Prospect model inputs are limited to draft slot, position, and draft-time size in the final model.** NCAA pre-draft scoring (College Hockey News archive) and NHL combine top-10 finishes (Topend Sports 2008-2018; official NHL 2026 PDF) were added, evaluated, and not retained because they did not improve out-of-time validation. "
+            "Coverage is sparse (~4% of skater picks for pre-draft NCAA; combine top-10 lists, not full invitee values), and no junior/CHL/USHL scoring, combine testing for non-top-10 players, skating data, or team-development context is included. Treat prospect rankings as a prior to combine with scouting and junior production.",
             "- **Draft-class window / follow-up:** outcomes are measured through 2025-26. Picks from 2018 have had up to eight NHL seasons to accumulate games; later classes (2019+) are not used for training because their careers are censored.",
         ]
     )

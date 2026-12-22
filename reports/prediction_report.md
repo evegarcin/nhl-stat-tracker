@@ -1,6 +1,6 @@
 # Prediction Report — 2026-27 current season & 2026 NHL draft prospects
 
-Generated 2026-12-22 18:09 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
+Generated 2026-12-22 18:49 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
 
 **Data credit:** MoneyPuck.com (season stats, game logs, lines) and NHL.com (draft picks).
 
@@ -12,7 +12,9 @@ Generated 2026-12-22 18:09 UTC from `data/nhl.db` and cached MoneyPuck game logs
 
 - **Prospect model (2026 class):** 223 picks projected. Skater regular probability (100+ NHL GP): holdout AUC 0.853, Brier 0.134; grouped CV AUC 0.787. Conditional career scoring among regulars: holdout R² 0.260 (n = 167).
 
-- **Important:** the prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. Current-season projections are pace-based and do not model future injuries; read the assumption and caveat sections before using either in decisions.
+- **NCAA + combine enrichment tested, not retained:** 85 of 2081 skater picks have pre-draft NCAA seasons and 460 have combine performance top-10s; neither block improved holdout/CV accuracy. The data and features are stored for scouting context and future modeling; final prospect rankings are unchanged (section 2.5).
+
+- **Important:** the final prospect models use only draft slot, position (career-scoring model), and draft-time size. They are priors, not junior-scoring models. Current-season projections are pace-based and do not model future injuries; read the assumption and caveat sections before using either in decisions.
 
 ## 1. Current-season projections — 2026-27
 
@@ -316,20 +318,79 @@ Goalie prospects use a parsimonious logistic model on ln(overall pick) only. The
 | 8 | 79 | Michal Orsulak | CZE | 76″ / 224 lb | WHL | 0.358 |
 
 
-All 223 projectable 2026 picks (skaters and goalies, with intervals and ranks) are in `reports/predictions/draft_prospect_projections.csv`.
+All 223 projectable 2026 picks (skaters and goalies, with intervals, ranks, and NCAA/combine scouting-context columns) are in `reports/predictions/draft_prospect_projections.csv`.
+
+### 2.5 NCAA and NHL Combine enrichment — tested, not retained
+
+Two new cached source families were added and evaluated as candidate prospect features. The test was strict: only pre-draft NCAA seasons (seasons ending in draft_year−3 through draft_year) were used, and combine features were built from top-10 event finishes. Features were considered retained only if they improved held-out draft-class and grouped-CV performance.
+
+- **NCAA D-I men's hockey:** 29,736 skater-seasons from 21 seasons (2005-06 through 2025-26), source: **College Hockey News NCAA D-I men's hockey stats archive**. NCAA.com only exposes recent seasons/top-50 lists and stats.ncaa.org blocks automated requests, so this archive is used.
+- **NHL Combine:** 1,428 top-10 rows across 12 draft years. Historical 2008–2018 top-10 lists come from Topend Sports' compilation of combine results; the 2026 class comes from the official NHL 2026 combine results PDF (top 25 per test, trimmed to top 10). Performance tests exclude height/weight/wingspan/body-fat and FMS screens. This is not a complete all-invitee combine table; missing = not top 10.
+- **Coverage in the 2008–2018 skater-pick modeling window:** pre-draft NCAA seasons match **85 / 2081** skater picks (58 in training years, 27 in holdout years); combine performance top-10s match **460 / 2081** (333 training, 127 holdout). For the 2026 skater class: 10 NCAA and 47 combine top-10 matches among 191 skaters.
+- **Matching:** NCAA school + name matching linked 157 picks (including 12 nickname-fallback matches such as Phil/Phillip and Will/William); combine matching linked 1,057 player-test rows, with 122 rows matching no drafted player (combine invitees who went undrafted or name edge cases).
+
+**Candidate model A — P(skater becomes a 100+ GP regular), logistic regression:**
+
+| Features added to baseline | Holdout AUC | Holdout Brier | Holdout log loss | CV AUC | CV Brier | CV log loss | In-sample LRT p |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline: ln(overall pick) | 0.853 | 0.1339 | 0.4309 | 0.787 | 0.1611 | 0.4948 | — |
+| combine only | 0.849 | 0.1365 | 0.4367 | 0.787 | 0.1612 | 0.4951 | 0.5131 |
+| NCAA pre-draft only | 0.852 | 0.1335 | 0.4293 | 0.788 | 0.1604 | 0.4930 | 0.0081 |
+| combine + NCAA | 0.848 | 0.1364 | 0.4358 | 0.788 | 0.1605 | 0.4933 | 0.0178 |
+
+
+**Candidate model B — career scoring if regular, OLS on log1p scale:**
+
+| Features added to baseline | Holdout R² | Holdout RMSE | Holdout MAE | Holdout Spearman | CV R² | CV RMSE | CV Spearman | Extra-block F p |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline features | 0.260 | 0.467 | 0.368 | 0.497 | 0.324 | 0.432 | 0.551 | — |
+| combine only | 0.262 | 0.466 | 0.367 | 0.500 | 0.319 | 0.434 | 0.548 | 0.2245 |
+| NCAA pre-draft only | 0.259 | 0.467 | 0.369 | 0.496 | 0.320 | 0.434 | 0.549 | 0.7866 |
+| combine + NCAA | 0.263 | 0.466 | 0.367 | 0.500 | 0.315 | 0.435 | 0.545 | 0.5092 |
+
+
+**Decision:** Neither enrichment block earned a place in the final models. Adding combine top-10 score did not improve P(regular) or career-scoring validation; adding NCAA pre-draft features changed holdout/CV metrics only at the third decimal and produced unstable coefficient signs in a small, selected NCAA subset. The baseline models remain final. The NCAA and combine features are retained in the database, in `draft_prospect_projections.csv` as scouting context, and as separate tables, but they do not change the 2026 rankings. Coverage is the main limitation: only ~4% of skater picks have pre-draft NCAA seasons and combine data are top-10 lists rather than full invitee results. Revisit if full historical combine test values and junior/NCAA data for a larger share of picks become available.
+
+**2026 combine top-10 context** (scouting context; not used in the final model rank):
+
+| Pick | Player | Pos | Amateur league | Top-10 tests | Combine perf. score | Final model rank |
+| --- | --- | --- | --- | --- | --- | --- |
+| 41 | Niklas Aaram-Olsen | LW | SWEDEN-JR. | 7 | 0.364 | 34 |
+| 69 | Ethan MacKenzie | D | WHL | 7 | 0.314 | 76 |
+| 20 | Ilia Morozov | C | NCHC | 6 | 0.271 | 21 |
+| 50 | Mathis Preston | RW | WHL | 7 | 0.264 | 38 |
+| 143 | Beckham Edwards | C | OHL | 4 | 0.236 | 110 |
+| 77 | Charlie Morrison | D | QMJHL | 6 | 0.229 | 94 |
+| 181 | Cole Zurawski | RW | OHL | 6 | 0.207 | 139 |
+| 107 | Landon Nycz | D | H-EAST | 5 | 0.200 | 131 |
+
+
+**2026 pre-draft NCAA scoring context** (scouting context; not used in the final model rank):
+
+| Pick | Player | Pos | NCAA GP | PPG (draft season) | PPG rel. to NCAA avg | Class code | Final model rank |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Gavin McKenna | LW | 35 | 1.457 | 3.69 | 1 | 1 |
+| 96 | Adam Valentini | C | 40 | 0.675 | 1.71 | 1 | 70 |
+| 205 | Robert Cowan | RW | 39 | 0.615 | 1.56 | 1 | 141 |
+| 9 | Keaton Verhoeff | D | 36 | 0.556 | 1.41 | 1 | 19 |
+| 20 | Ilia Morozov | C | 36 | 0.556 | 1.41 | 1 | 21 |
+| 14 | Oscar Hemming | LW | 19 | 0.421 | 1.07 | 1 | 15 |
+| 11 | Tynan Lawrence | C | 18 | 0.389 | 0.99 | 1 | 6 |
+| 93 | Cooper Cleaves | D | 30 | 0.333 | 0.84 | 1 | 109 |
+
 
 ## 3. Reproducibility and artifacts
 
 ```bash
 python -m nhl_tracker build          # data pipeline + SQLite + breakout report
-python -m nhl_tracker model          # game logs (cached) + prediction models + report
-python -m nhl_tracker model --refresh # re-download game logs, refit everything
+python -m nhl_tracker model          # cache game logs/NCAA/combine inputs, fit models, write report
+python -m nhl_tracker model --refresh # re-download game logs + NCAA + combine, refit everything
 ```
 
 - `reports/prediction_report.md` — this report.
 - `reports/predictions/current_season_projections.csv` — all 2026-27 skaters with ≥ 10 GP, projections, intervals, and features.
 - `reports/predictions/draft_prospect_projections.csv` — all 2026 skaters/goalies with prospect probabilities and scoring projections.
-- SQLite tables `current_season_projections` and `draft_prospect_projections` are replaced on each model run.
+- SQLite tables `current_season_projections` and `draft_prospect_projections` are replaced on each model run; research inputs are stored in `ncaa_skater_seasons` and `combine_top10_results`.
 - `reports/model_diagnostics/` — calibration and holdout plots.
 
 ## 4. Caveats
@@ -338,5 +399,5 @@ python -m nhl_tracker model --refresh # re-download game logs, refit everything
 - **Heteroskedasticity and non-normality are present in the current-season residuals.** This is why inference uses robust covariance and intervals use conformal residuals. Do not interpret classical OLS standard errors or normal-theory prediction intervals from this model.
 - **Current-season model inputs:** current PPG, prior PPG, GP at cutoff, a PPG×GP reliability interaction, power-play time share, on-ice xG%, age, and position for returning skaters; current PPG, GP, and the interaction for rookies. Teammate quality is in `player_season_analysis` but was not retained: current-season line data is full-season/leaky, and exploratory prior-season teammate/role context added collinearity (VIF > 6) without a meaningful validation gain.
 - **Prospect probability calibration drift:** the 2016–2018 holdout had a 29.0% regular rate versus 35.1% in 2008–2015, so the holdout over-predicted in level (Hosmer–Lemeshow p < 0.001). The final model refits on 2008–2018, but 2026 probabilities should be treated as relative rankings with a few points of possible level error. The goalie model is based on only 67 regular events across 241 picks.
-- **Prospect model inputs are limited to what NHL.com's draft feed and MoneyPuck bios provide.** No junior/NCAA scoring, draft combine testing, skating data, team quality, or development path is included. Draft position dominates; treat prospect rankings as a prior to combine with scouting and junior production.
+- **Prospect model inputs are limited to draft slot, position, and draft-time size in the final model.** NCAA pre-draft scoring (College Hockey News archive) and NHL combine top-10 finishes (Topend Sports 2008-2018; official NHL 2026 PDF) were added, evaluated, and not retained because they did not improve out-of-time validation. Coverage is sparse (~4% of skater picks for pre-draft NCAA; combine top-10 lists, not full invitee values), and no junior/CHL/USHL scoring, combine testing for non-top-10 players, skating data, or team-development context is included. Treat prospect rankings as a prior to combine with scouting and junior production.
 - **Draft-class window / follow-up:** outcomes are measured through 2025-26. Picks from 2018 have had up to eight NHL seasons to accumulate games; later classes (2019+) are not used for training because their careers are censored.

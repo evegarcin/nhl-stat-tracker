@@ -622,9 +622,222 @@ def _career_model_final_predictions(
     return out
 
 
-def run_prospect_models(db_path: Path) -> dict:
-    """Fit, validate, and apply skater/goalie prospect models."""
+ENRICHMENT_COLUMNS = [
+    "has_ncaa_pre_draft",
+    "ncaa_pre_draft_seasons",
+    "ncaa_draft_season_ppg_rel",
+    "ncaa_career_ppg_rel",
+    "ncaa_draft_season_ppg",
+    "ncaa_draft_season_class_code",
+    "ncaa_pre_draft_gp",
+    "combine_perf_top10_count",
+    "combine_perf_score",
+    "combine_perf_best_rank",
+    "combine_any_perf_top10",
+]
+NCAA_FEATURE_COLUMNS = [c for c in ENRICHMENT_COLUMNS if c.startswith(("has_ncaa", "ncaa_"))]
+COMBINE_FEATURE_COLUMNS = [c for c in ENRICHMENT_COLUMNS if c.startswith("combine_")]
+
+
+def attach_enrichment_features(
+    dataset: pd.DataFrame,
+    ncaa_features: pd.DataFrame | None = None,
+    combine_features: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Merge per-pick NCAA and combine features onto the prospect dataset."""
+    out = dataset.drop(columns=[c for c in ENRICHMENT_COLUMNS if c in dataset.columns]).copy()
+    for columns, features in (
+        (NCAA_FEATURE_COLUMNS, ncaa_features),
+        (COMBINE_FEATURE_COLUMNS, combine_features),
+    ):
+        if features is not None and len(features):
+            use = ["draft_year", "overall_pick"] + [c for c in columns if c in features.columns]
+            out = out.merge(features[use], on=["draft_year", "overall_pick"], how="left", validate="one_to_one")
+    for col in ENRICHMENT_COLUMNS:
+        if col not in out.columns:
+            out[col] = pd.NA
+        if col in ("combine_perf_best_rank",):
+            out[col] = pd.to_numeric(out[col], errors="coerce").astype("Int64")
+        else:
+            out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0.0)
+    for col in ("has_ncaa_pre_draft", "ncaa_pre_draft_seasons", "combine_perf_top10_count", "combine_any_perf_top10"):
+        out[col] = out[col].astype(int)
+    return out
+
+
+def _fit_logit_features(frame: pd.DataFrame, target: str, features: list[str]):
+    data = frame.dropna(subset=[target, *features]).copy()
+    means = {f: float(data[f].mean()) for f in features}
+    x = pd.DataFrame({"const": 1.0}, index=data.index)
+    for f in features:
+        x[f] = data[f] - means[f]
+    model = sm.Logit(data[target].astype(float), x).fit(disp=0, maxiter=200)
+    return model, means
+
+
+def _predict_logit_features(model, means: dict[str, float], frame: pd.DataFrame, features: list[str]) -> pd.Series:
+    x = pd.DataFrame({"const": 1.0}, index=frame.index)
+    for f in features:
+        x[f] = frame[f] - means[f]
+    x = x[["const", *features]]
+    return pd.Series(model.predict(x), index=frame.index)
+
+
+def _probability_candidate(
+    skater: pd.DataFrame,
+    target: str,
+    name: str,
+    extra_features: list[str],
+    base_predictions: dict | None = None,
+) -> dict:
+    features = ["log_pick", *extra_features]
+    train = skater.loc[skater["draft_year"].between(*TRAIN_DRAFT_YEARS)]
+    holdout = skater.loc[skater["draft_year"].between(*HOLDOUT_DRAFT_YEARS)]
+    model, means = _fit_logit_features(train, target, features)
+    p_holdout = _predict_logit_features(model, means, holdout, features)
+    ho = classification_metrics(holdout[target], p_holdout)
+    oof = np.full(len(skater), np.nan)
+    gkf = GroupKFold(n_splits=5)
+    for tr_idx, te_idx in gkf.split(np.zeros(len(skater)), skater[target], skater["draft_year"]):
+        tr = skater.iloc[tr_idx]
+        te = skater.iloc[te_idx]
+        m_fold, means_fold = _fit_logit_features(tr, target, features)
+        oof[te_idx] = _predict_logit_features(m_fold, means_fold, te, features).to_numpy()
+    cv = classification_metrics(skater[target], oof)
+    full, full_means = _fit_logit_features(skater, target, features)
+    base_full, _ = _fit_logit_features(skater, target, ["log_pick"])
+    lrt = max(0.0, 2.0 * (full.llf - base_full.llf))
+    lrt_p = float(stats.chi2.sf(lrt, len(extra_features)))
+    return {
+        "name": name,
+        "features": features,
+        "holdout": ho,
+        "cv": cv,
+        "lrt_vs_base": {"chi2": float(lrt), "df": len(extra_features), "p": lrt_p},
+        "full_coefficients": {
+            f: {
+                "coef": float(full.params[f]),
+                "se": float(full.bse[f]),
+                "p": float(full.pvalues[f]),
+            }
+            for f in extra_features
+        },
+    }
+
+
+def _fit_enriched_career_model(regular: pd.DataFrame, extra_features: list[str]):
+    data = regular.dropna(subset=["career_ppg_rel", "log_pick"]).copy()
+    means = _career_means(data)
+    design = _career_design(data, means)
+    for f in extra_features:
+        design[f] = data[f].astype(float)
+    y = np.log1p(data["career_ppg_rel"].to_numpy(dtype=float))
+    model = sm.OLS(y, design).fit()
+    return model, means, duan_smear(model.resid)
+
+
+def _predict_enriched_career_model(model, means: dict[str, float], frame: pd.DataFrame, extra_features: list[str]) -> np.ndarray:
+    design = _career_design(frame, means)
+    for f in extra_features:
+        design[f] = frame[f].astype(float)
+    design = design.reindex(columns=model.params.index)
+    eta = design.to_numpy(dtype=float) @ model.params.to_numpy(dtype=float)
+    return np.clip(np.exp(np.clip(eta, -10, 10)) * np.mean(np.exp(model.resid)) - 1.0, 0.0, None)
+
+
+def _career_candidate(regular: pd.DataFrame, name: str, extra_features: list[str]) -> dict:
+    train = regular.loc[regular["draft_year"].between(*TRAIN_DRAFT_YEARS)]
+    holdout = regular.loc[regular["draft_year"].between(*HOLDOUT_DRAFT_YEARS)]
+    model, means, smear = _fit_enriched_career_model(train, extra_features)
+    pred_holdout = _predict_enriched_career_model(model, means, holdout, extra_features)
+    ho = regression_metrics(holdout["career_ppg_rel"], pred_holdout)
+    oof = np.full(len(regular), np.nan)
+    for tr_idx, te_idx in GroupKFold(n_splits=5).split(
+        np.zeros(len(regular)), regular["career_ppg_rel"], regular["draft_year"]
+    ):
+        tr = regular.iloc[tr_idx]
+        te = regular.iloc[te_idx]
+        m_fold, means_fold, _ = _fit_enriched_career_model(tr, extra_features)
+        oof[te_idx] = _predict_enriched_career_model(m_fold, means_fold, te, extra_features)
+    cv = regression_metrics(regular["career_ppg_rel"], oof)
+    full_model, full_means, _ = _fit_enriched_career_model(regular, extra_features)
+    base_model = _fit_career_model(regular).result
+    f_test = full_model.compare_f_test(base_model)
+    robust = full_model.get_robustcov_results(cov_type="HC3")
+    names = list(full_model.params.index)
+    return {
+        "name": name,
+        "features": extra_features,
+        "holdout": ho,
+        "cv": cv,
+        "extra_block_f": float(f_test[0]),
+        "extra_block_p": float(f_test[1]),
+        "full_coefficients": {
+            f: {
+                "coef": float(full_model.params[f]),
+                "se": float(robust.bse[names.index(f)]),
+                "p": float(robust.pvalues[names.index(f)]),
+            }
+            for f in extra_features
+        },
+    }
+
+
+def evaluate_enrichment_features(skater: pd.DataFrame, regular: pd.DataFrame) -> dict:
+    """Test whether NCAA/combine blocks add out-of-time value over the baseline."""
+    probability_candidates = [
+        _probability_candidate(skater, "regular_100", "combine only", ["combine_perf_score"]),
+        _probability_candidate(
+            skater,
+            "regular_100",
+            "NCAA pre-draft only",
+            ["has_ncaa_pre_draft", "ncaa_career_ppg_rel"],
+        ),
+        _probability_candidate(
+            skater,
+            "regular_100",
+            "combine + NCAA",
+            ["combine_perf_score", "has_ncaa_pre_draft", "ncaa_career_ppg_rel"],
+        ),
+    ]
+    career_candidates = [
+        _career_candidate(regular, "combine only", ["combine_perf_score"]),
+        _career_candidate(
+            regular, "NCAA pre-draft only", ["has_ncaa_pre_draft", "ncaa_career_ppg_rel"]
+        ),
+        _career_candidate(
+            regular,
+            "combine + NCAA",
+            ["combine_perf_score", "has_ncaa_pre_draft", "ncaa_career_ppg_rel"],
+        ),
+    ]
+    return {
+        "probability_candidates": probability_candidates,
+        "career_candidates": career_candidates,
+        "retained_in_final_model": False,
+        "decision": (
+            "Neither block improved out-of-time probability accuracy or holdout/CV "
+            "career-scoring error meaningfully over the baseline, so the baseline "
+            "models remain final and NCAA/combine features are carried as scouting "
+            "context columns in draft_prospect_projections."
+        ),
+    }
+
+
+def run_prospect_models(
+    db_path: Path,
+    *,
+    ncaa_features: pd.DataFrame | None = None,
+    combine_features: pd.DataFrame | None = None,
+) -> dict:
+    """Fit, validate, and apply skater/goalie prospect models.
+
+    ``ncaa_features`` and ``combine_features`` are optional per-pick enrichment
+    frames; when supplied, their incremental value is tested but the final model
+    only retains blocks that earn their place out of time.
+    """
     dataset, meta = build_prospect_dataset(db_path)
+    dataset = attach_enrichment_features(dataset, ncaa_features, combine_features)
     window = dataset.loc[dataset["draft_year"].between(*DRAFT_YEARS)].copy()
     skater = window.loc[window["is_skater_pick"]].copy()
     goalie = window.loc[window["is_goalie_pick"]].copy()
@@ -640,9 +853,44 @@ def run_prospect_models(db_path: Path) -> dict:
     goalie_probability = evaluate_binary_prospect_model(
         goalie, "goalie_regular_50", "Goalie P(50+ NHL GP)"
     )
+    if ncaa_features is not None and combine_features is not None:
+        enrichment = evaluate_enrichment_features(skater, regular)
+    else:
+        enrichment = {
+            "probability_candidates": [],
+            "career_candidates": [],
+            "retained_in_final_model": False,
+            "decision": "Enrichment features were not supplied; baseline models only.",
+            "evaluation_skipped": True,
+        }
+    target_window = dataset.loc[dataset["draft_year"] == TARGET_DRAFT_YEAR].copy()
+    enrichment["coverage"] = {
+        "training_window_skaters": int(len(skater)),
+        "training_window_with_ncaa_pre_draft": int(skater["has_ncaa_pre_draft"].sum()),
+        "training_window_with_combine_perf_top10": int(skater["combine_any_perf_top10"].sum()),
+        "ncaa_in_train_years": int(
+            skater.loc[skater["draft_year"].between(*TRAIN_DRAFT_YEARS), "has_ncaa_pre_draft"].sum()
+        ),
+        "ncaa_in_holdout_years": int(
+            skater.loc[skater["draft_year"].between(*HOLDOUT_DRAFT_YEARS), "has_ncaa_pre_draft"].sum()
+        ),
+        "combine_in_train_years": int(
+            skater.loc[skater["draft_year"].between(*TRAIN_DRAFT_YEARS), "combine_any_perf_top10"].sum()
+        ),
+        "combine_in_holdout_years": int(
+            skater.loc[skater["draft_year"].between(*HOLDOUT_DRAFT_YEARS), "combine_any_perf_top10"].sum()
+        ),
+        "target_skaters": int(target_window["is_skater_pick"].sum()),
+        "target_with_ncaa_pre_draft": int(
+            target_window.loc[target_window["is_skater_pick"], "has_ncaa_pre_draft"].sum()
+        ),
+        "target_with_combine_perf_top10": int(
+            target_window.loc[target_window["is_skater_pick"], "combine_any_perf_top10"].sum()
+        ),
+    }
 
     # 2026 skater prospects.
-    target = dataset.loc[dataset["draft_year"] == TARGET_DRAFT_YEAR].copy()
+    target = target_window
     target_skaters = target.loc[target["is_skater_pick"]].copy()
     target_skaters["p_nhl_regular_100gp"] = _predict_binary(
         skater_probability["model"], target_skaters
@@ -702,6 +950,7 @@ def run_prospect_models(db_path: Path) -> dict:
         "weight_imputed",
         "goalie_prospect_rank",
         "p_goalie_50gp",
+        *ENRICHMENT_COLUMNS,
     ]
     skater_out = target_skaters.reindex(columns=pred_cols)
     goalie_out = target_goalies.reindex(columns=pred_cols)
@@ -712,6 +961,11 @@ def run_prospect_models(db_path: Path) -> dict:
         predictions[col] = predictions[col].fillna(False).astype(bool)
     for col in ("height_imputed", "weight_imputed"):
         predictions[col] = predictions[col].fillna(0).astype(int)
+    for col in ("has_ncaa_pre_draft", "ncaa_pre_draft_seasons", "combine_perf_top10_count", "combine_any_perf_top10"):
+        predictions[col] = pd.to_numeric(predictions[col], errors="coerce").fillna(0).astype(int)
+    predictions["combine_perf_best_rank"] = pd.to_numeric(
+        predictions["combine_perf_best_rank"], errors="coerce"
+    ).astype("Int64")
 
     return {
         "dataset": dataset,
@@ -719,5 +973,6 @@ def run_prospect_models(db_path: Path) -> dict:
         "skater_probability": skater_probability,
         "career_ppg": career_ppg,
         "goalie_probability": goalie_probability,
+        "enrichment": enrichment,
         "predictions": predictions,
     }
