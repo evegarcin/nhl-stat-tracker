@@ -1,6 +1,6 @@
 # Playoff Predictor — Historical Performers and Title Odds
 
-Generated 2026-12-22T21:02:37+00:00 from NHL.com playoff brackets and club playoff stats.
+Generated 2026-12-22T21:15:00+00:00 from NHL.com playoff brackets and club playoff stats.
 
 ## Method
 

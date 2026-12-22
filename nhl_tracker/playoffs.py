@@ -1082,6 +1082,154 @@ def simulate_title_odds(
     return out
 
 
+def project_bracket(
+    db_path: Path,
+    team_features: pd.DataFrame,
+    model: dict,
+    title_odds: pd.DataFrame,
+    season: int,
+) -> pd.DataFrame:
+    """Build the most likely current standings bracket for visual display."""
+    con = sqlite3.connect(db_path)
+    try:
+        team_odds = pd.read_sql_query(
+            "SELECT * FROM team_playoff_odds WHERE season = ?", con, params=(int(season),)
+        )
+    finally:
+        con.close()
+    if team_odds.empty:
+        raise FileNotFoundError("team_playoff_odds is empty; run `python -m nhl_tracker team` first")
+    team_odds = team_odds.drop_duplicates("team", keep="first").set_index("team")
+    title_lookup = title_odds.set_index("team").to_dict("index") if len(title_odds) else {}
+    series_matrix = _series_win_matrix(team_features, model["coefficients"], model["features"])
+    feature_index = {team: i for i, team in enumerate(team_features["team"])}
+    team_points = team_odds["points"].astype(float).to_dict()
+
+    def _p(team_a: str, team_b: str) -> float:
+        if team_a not in feature_index or team_b not in feature_index:
+            return 0.5
+        home = team_a if team_points.get(team_a, 0) >= team_points.get(team_b, 0) else team_b
+        if home == team_a:
+            return float(series_matrix[feature_index[team_a], feature_index[team_b]])
+        return float(1.0 - series_matrix[feature_index[team_b], feature_index[team_a]])
+
+    def _sort_key(team: str):
+        row = team_odds.loc[team]
+        return (
+            float(row.get("points", 0)),
+            float(row.get("regulation_wins", 0)),
+            float(row.get("goal_differential", 0)),
+        )
+
+    def _make_series(round_no: int, round_label: str, conference: str, slot: int, a: dict, b: dict) -> dict:
+        a_team, b_team = a["team"], b["team"]
+        p_a = _p(a_team, b_team)
+        p_b = 1.0 - p_a
+        winner = a_team if p_a >= p_b else b_team
+        a_title = float(title_lookup.get(a_team, {}).get("title_odds", np.nan))
+        b_title = float(title_lookup.get(b_team, {}).get("title_odds", np.nan))
+        return {
+            "season": int(season),
+            "round": int(round_no),
+            "round_label": round_label,
+            "conference": conference,
+            "slot": int(slot),
+            "team_a": a_team,
+            "team_a_name": str(team_odds.loc[a_team].get("team_name", a_team)),
+            "team_a_seed": a.get("seed", ""),
+            "team_a_points": team_points.get(a_team, 0),
+            "team_a_title_odds": a_title,
+            "team_a_prob": round(p_a, 4),
+            "team_b": b_team,
+            "team_b_name": str(team_odds.loc[b_team].get("team_name", b_team)),
+            "team_b_seed": b.get("seed", ""),
+            "team_b_points": team_points.get(b_team, 0),
+            "team_b_title_odds": b_title,
+            "team_b_prob": round(p_b, 4),
+            "winner": winner,
+            "winner_prob": round(max(p_a, p_b), 4),
+        }
+
+    rows = []
+    conference_champs = {}
+    for conference in ("E", "W"):
+        conf_frame = team_odds.loc[team_odds["conference"] == conference]
+        if conf_frame.empty:
+            continue
+        divisions = sorted(conf_frame["division"].dropna().unique())
+        div_entries = []
+        wildcard_candidates = []
+        for division in divisions:
+            div_teams = list(conf_frame.loc[conf_frame["division"] == division].index)
+            div_teams.sort(key=_sort_key, reverse=True)
+            top3 = div_teams[:3]
+            wildcard_candidates.extend(div_teams[3:])
+            if len(top3) >= 3:
+                entries = [
+                    {"team": top3[0], "seed": f"1{division}"},
+                    {"team": top3[1], "seed": f"2{division}"},
+                    {"team": top3[2], "seed": f"3{division}"},
+                ]
+            else:
+                entries = [{"team": t, "seed": f"{i + 1}{division}"} for i, t in enumerate(top3)]
+            div_entries.append((division, entries))
+        wildcard_candidates.sort(key=_sort_key, reverse=True)
+        wildcards = [
+            {"team": team, "seed": f"WC{i + 1}"}
+            for i, team in enumerate(wildcard_candidates[:2])
+        ]
+        if len(div_entries) < 2 or len(wildcards) < 2:
+            continue
+        # Higher-ranked division winner gets WC2; lower gets WC1.
+        div_entries.sort(key=lambda item: _sort_key(item[1][0]["team"]), reverse=True)
+        high_div, high_entries = div_entries[0]
+        low_div, low_entries = div_entries[1]
+        r1_series = [
+            _make_series(1, "1st Round", conference, 1, high_entries[0], wildcards[1]),
+            _make_series(1, "1st Round", conference, 2, high_entries[1], high_entries[2]),
+            _make_series(1, "1st Round", conference, 3, low_entries[0], wildcards[0]),
+            _make_series(1, "1st Round", conference, 4, low_entries[1], low_entries[2]),
+        ]
+        # Seed lookup for winners so their original seed label carries forward.
+        seed_by_team = {
+            e["team"]: e["seed"]
+            for _, entries in div_entries
+            for e in entries
+        }
+        seed_by_team.update({w["team"]: w["seed"] for w in wildcards})
+        for series in r1_series:
+            rows.append(series)
+        winners_r1 = [
+            {
+                "team": s["winner"],
+                "seed": seed_by_team.get(s["winner"], ""),
+            }
+            for s in r1_series
+        ]
+        r2_series = [
+            _make_series(2, "2nd Round", conference, 1, winners_r1[0], winners_r1[1]),
+            _make_series(2, "2nd Round", conference, 2, winners_r1[2], winners_r1[3]),
+        ]
+        for series in r2_series:
+            rows.append(series)
+        winners_r2 = [
+            {"team": s["winner"], "seed": seed_by_team.get(s["winner"], "")}
+            for s in r2_series
+        ]
+        final_series = _make_series(3, "Conference Final", conference, 1, winners_r2[0], winners_r2[1])
+        rows.append(final_series)
+        conference_champs[conference] = {
+            "team": final_series["winner"],
+            "seed": seed_by_team.get(final_series["winner"], ""),
+        }
+    if "E" in conference_champs and "W" in conference_champs:
+        row = _make_series(
+            4, "Stanley Cup Final", "Final", 1, conference_champs["E"], conference_champs["W"]
+        )
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def run_playoff_pipeline(
     db_path: Path,
     data_dir: Path,
@@ -1123,6 +1271,9 @@ def run_playoff_pipeline(
     title_odds = simulate_title_odds(
         db_path, current_features, model, sims=sims, seed=seed
     )
+    bracket = project_bracket(
+        db_path, current_features, model, title_odds, current_season
+    )
 
     con = sqlite3.connect(db_path)
     try:
@@ -1132,6 +1283,7 @@ def run_playoff_pipeline(
             ("playoff_player_seasons", players),
             ("playoff_player_career", career),
             ("playoff_title_odds", title_odds),
+            ("playoff_projected_bracket", bracket),
         ):
             frame.to_sql(table, con, if_exists="replace", index=False)
         con.execute("CREATE INDEX IF NOT EXISTS ix_playoff_series_season ON playoff_series(season, series_letter)")
@@ -1165,6 +1317,9 @@ def run_playoff_pipeline(
             ].to_dict()
             if len(title_odds)
             else None,
+            "projected_champion": bracket.loc[bracket["round"] == 4, "winner"].iloc[0]
+            if len(bracket.loc[bracket["round"] == 4])
+            else None,
         }
         con.execute(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
@@ -1186,6 +1341,7 @@ def run_playoff_pipeline(
     out_dir.mkdir(parents=True, exist_ok=True)
     title_odds.to_csv(out_dir / "playoff_title_odds.csv", index=False)
     career.to_csv(out_dir / "playoff_player_career.csv", index=False)
+    bracket.to_csv(out_dir / "playoff_projected_bracket.csv", index=False)
 
     report_path = data_dir.parent / "reports" / "playoff_report.md"
     report = [

@@ -75,7 +75,7 @@ A local, reproducible pipeline that turns [MoneyPuck.com](https://moneypuck.com/
 - **Playoff performers:** compares each player's playoff production with their regular-season production in the same season (skater points/GP; goalie save%), shrinks for playoff games played, and aggregates career playoff GP, points/PPG, PPG delta, save% delta, clutch score, and championships. Player profiles include this history when available.
 - **Series model:** logistic regression (L2-regularized, standardized features) fitted on historical series winners with a time holdout (2019–2022 train, 2023–2025 holdout). Candidate specifications compare team 5v5 xG, goal differential, prior playoff experience, prior playoff clutch, and goalie prior delta; the simplest model within 0.005 Brier of the best holdout score is retained. At the initial build, `xg_plus_experience` was selected (holdout n=45; Brier 0.218, AUC 0.828). Prior playoff GP is the validated player-history signal; individual clutch deltas are shown for context because their historical coefficient was unstable.
 - **Title odds:** continuously recomputed from the Team-analysis season simulation (current injuries/IR included) plus a seeded best-of-7 bracket using the series model with common-random-number draws and a conservative per-game logit cap. Outputs: `playoff_title_odds`, `reports/playoff_report.md`, `reports/predictions/playoff_title_odds.csv`, and `playoff_player_career.csv`.
-- **Dashboard:** new **Playoff predictor** section with Overview, Title odds, and Playoff performers tabs; team drawers show current title odds and recent playoff history. Title odds refresh automatically whenever games, standings, or injuries update.
+- **Dashboard:** new **Playoff predictor** section with a visual **projected bracket** on the Overview tab (current standings field, higher simulated series win probability advances, Stanley Cup Final card), plus full Title odds and Playoff performers tabs; team drawers show current title odds and recent playoff history. Title odds refresh automatically whenever games, standings, or injuries update.
 - **Drafted prospects — drafted from vs now:** the 2026 draft board overview, full board, and prospect profiles show both **Drafted from** (amateur club + league) and **Now** (current NHL team and GP if the player is in the current-season data; otherwise “not yet in NHL”). Player profiles also show where established players were drafted from.
 
 ### Snapshot from the latest build (2026-12-22)
@@ -307,6 +307,7 @@ These checks are what "the drill" requires here: valid out-of-time evaluation, e
 | `playoff_player_seasons` | playoff player production vs regular season | replace on each playoff run |
 | `playoff_player_career` | career playoff performer profile | indexed on `player_id` |
 | `playoff_title_odds` | current season title/finals/conference odds | indexed on `team` |
+| `playoff_projected_bracket` | projected 15-series bracket from current standings + series model | replace on each playoff run |
 
 `situation` is `all`, `5on5`, `5on4` (power play), `4on5` (penalty kill), or `other`. `line_seasons` has only `5on5` rows; `position` is `line` (three forwards) or `pairing` (two defencemen).
 

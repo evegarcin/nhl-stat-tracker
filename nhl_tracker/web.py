@@ -48,6 +48,7 @@ DATA_TABLES = [
     "playoff_player_seasons",
     "playoff_player_career",
     "playoff_title_odds",
+    "playoff_projected_bracket",
 ]
 REPORT_FILES = [
     ("reports/prediction_report.md", "Prediction report", "model"),
@@ -60,6 +61,7 @@ REPORT_FILES = [
     ("reports/playoff_report.md", "Playoff predictor report", "analysis"),
     ("reports/predictions/playoff_title_odds.csv", "Playoff title odds CSV", "data"),
     ("reports/predictions/playoff_player_career.csv", "Playoff performer career CSV", "data"),
+    ("reports/predictions/playoff_projected_bracket.csv", "Projected playoff bracket CSV", "data"),
     ("reports/model_diagnostics/current_holdout_calibration.png", "Current-season calibration plot", "chart"),
     ("reports/model_diagnostics/prospect_probability_calibration.png", "Prospect probability calibration plot", "chart"),
     ("reports/model_diagnostics/prospect_career_ppg_holdout.png", "Prospect career-scoring holdout plot", "chart"),
@@ -1248,12 +1250,22 @@ def create_app(
             ]
         except sqlite3.Error:
             top_skaters, top_goalies = [], []
+        try:
+            bracket = [
+                dict(r)
+                for r in connection.execute(
+                    "SELECT * FROM playoff_projected_bracket ORDER BY round, CASE conference WHEN 'E' THEN 1 WHEN 'W' THEN 2 ELSE 3 END, slot"
+                )
+            ]
+        except sqlite3.Error:
+            bracket = []
         meta = _meta_bundle(connection, root)
         summary = meta.get("playoff_analysis") or {}
         return jsonify(
             {
                 "summary": summary,
                 "title_odds": title_odds,
+                "bracket": bracket,
                 "top_skaters": top_skaters,
                 "top_goalies": top_goalies,
                 "recent_champions": summary.get("recent_champions", []),

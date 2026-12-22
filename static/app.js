@@ -3276,8 +3276,60 @@
     }
   }
 
+  function renderPlayoffBracketHtml(bracketRows) {
+    if (!bracketRows.length) return `<div class="empty-state">No projected bracket yet.</div>`;
+    const confLabels = { E: "Eastern Conference", W: "Western Conference" };
+    const shortName = (name) => {
+      const text = String(name || "").trim();
+      const idx = text.lastIndexOf(" ");
+      return idx >= 0 ? text.slice(idx + 1) : text;
+    };
+    const teamRow = (s, side) => {
+      const team = s[`team_${side}`];
+      const seed = s[`team_${side}_seed`];
+      const prob = s[`team_${side}_prob`];
+      const winner = s.winner === team;
+      const titleOdds = s[`team_${side}_title_odds`];
+      const titleAttr = isNum(titleOdds) ? ` title="Title odds: ${fmtPct(titleOdds, 1)}"` : "";
+      return `<div class="matchup-team ${winner ? "winner" : "loser"} clickable" data-team-code="${esc(team)}"${titleAttr}>
+        <span class="matchup-seed">${esc(seed || "")}</span>
+        <span class="matchup-team-name">${esc(team)} <span class="small muted">${esc(shortName(s[`team_${side}_name`]))}</span></span>
+        <span class="matchup-prob">${fmtPct(prob, 0)}</span>
+      </div>`;
+    };
+    const conferenceHtml = (conf) => {
+      const confRows = bracketRows.filter((r) => r.conference === conf);
+      if (!confRows.length) return "";
+      const roundHtml = [1, 2, 3].map((round) => {
+        const rr = confRows.filter((r) => Number(r.round) === round).sort((a, b) => Number(a.slot) - Number(b.slot));
+        const label = rr[0] ? rr[0].round_label : round === 3 ? "Conference Final" : `Round ${round}`;
+        return `<div class="bracket-round">
+          <div class="bracket-round-title">${esc(label)}</div>
+          <div class="bracket-matchups">${rr.map((s) => `<div class="matchup">${teamRow(s, "a")}${teamRow(s, "b")}</div>`).join("")}</div>
+        </div>`;
+      }).join("");
+      return `<div class="bracket-conference">
+        <div class="bracket-conf-title">${esc(confLabels[conf] || conf)}</div>
+        <div class="bracket-rounds">${roundHtml}</div>
+      </div>`;
+    };
+    const finalRow = bracketRows.find((r) => Number(r.round) === 4) || bracketRows.find((r) => r.conference === "Final");
+    let finalHtml = "";
+    if (finalRow) {
+      const winnerSide = finalRow.winner === finalRow.team_a ? "a" : "b";
+      const winnerTitle = finalRow[`team_${winnerSide}_title_odds`];
+      finalHtml = `<div class="bracket-final">
+        <div class="bracket-final-title">Stanley Cup Final</div>
+        <div class="matchup bracket-final-matchup">${teamRow(finalRow, "a")}${teamRow(finalRow, "b")}</div>
+        <div class="bracket-champion">Projected champion: <strong>${esc(finalRow.winner)}</strong>${isNum(winnerTitle) ? ` · ${fmtPct(winnerTitle, 1)} title odds` : ""}</div>
+      </div>`;
+    }
+    return `<div class="bracket">${conferenceHtml("E")}${conferenceHtml("W")}${finalHtml}</div>`;
+  }
+
   function renderPlayoffOverview(container, data) {
     const rows = data.title_odds || [];
+    const bracketRows = data.bracket || [];
     const summary = data.summary || {};
     const model = data.model || {};
     const validation = model.validation || {};
@@ -3287,15 +3339,6 @@
     const topSkaters = data.top_skaters || [];
     const seasons = summary.historical_seasons || [];
     const seasonRange = seasons.length ? `${seasons[0]}–${seasons[seasons.length - 1]}` : "—";
-    const topRows = rows.slice(0, 8).map((r, idx) => `
-      <tr class="clickable" data-team-code="${esc(r.team)}">
-        <td class="faint">${idx + 1}</td>
-        <td><span class="strong">${esc(r.team)}</span> <span class="small muted">${esc(r.team_name || "")}</span></td>
-        <td>${esc(r.conference || "")}</td>
-        <td class="right">${fmtPct(r.playoff_odds, 1)}</td>
-        <td class="right">${fmtPct(r.finals_odds, 1)}</td>
-        <td class="right strong">${fmtPct(r.title_odds, 1)}</td>
-      </tr>`).join("");
     const performerRows = topSkaters.slice(0, 8).map((pl, idx) => `
       <div class="mini-row">
         <span class="rank-num">${idx + 1}</span>
@@ -3316,19 +3359,17 @@
         <div class="overview-stat"><span>Historical series</span><strong>${fmtInt(summary.historical_series)}</strong><small>${esc(seasonRange)} playoffs</small></div>
         <div class="overview-stat"><span>Historical performers</span><strong>${fmtInt(summary.historical_player_career_rows)}</strong><small>career playoff profiles</small></div>
       </div>
-      <div class="overview-grid">
-        <div class="card">
-          <div class="card-head bordered">
-            <div><div class="card-title">Title odds leaders</div><div class="card-sub">Projected Stanley Cup probability</div></div>
-            <button class="btn btn-sm" type="button" data-pf-open="title">Full table</button>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head bordered">
+          <div>
+            <div class="card-title">Projected playoff bracket</div>
+            <div class="card-sub">Current standings field · higher simulated series win probability advances · click a team for its profile</div>
           </div>
-          <div class="table-wrap">
-            <table class="data compact">
-              <thead><tr><th>#</th><th>Team</th><th>Conf</th><th class="right">Playoff odds</th><th class="right">Finals</th><th class="right">Title</th></tr></thead>
-              <tbody>${topRows || `<tr><td colspan="6"><div class="empty-state">No title odds available.</div></td></tr>`}</tbody>
-            </table>
-          </div>
+          <button class="btn btn-sm" type="button" data-pf-open="title">Full title odds</button>
         </div>
+        <div class="card-pad bracket-pad">${renderPlayoffBracketHtml(bracketRows)}</div>
+      </div>
+      <div class="overview-grid">
         <div class="card">
           <div class="card-head bordered">
             <div><div class="card-title">Top playoff performers</div><div class="card-sub">Player playoff PPG vs regular-season PPG</div></div>
@@ -3336,18 +3377,16 @@
           </div>
           <div class="mini-list">${performerRows || `<div class="empty-state">No historical playoff performers yet.</div>`}</div>
         </div>
-      </div>
-      <div class="overview-check">
-        <div class="overview-check-copy">
+        <div class="card card-pad">
           <div class="card-title">Recent champions &amp; model check</div>
-          <p>${recent.length ? recent.slice(0, 6).map((c) => `${esc(c.season_label)} ${esc(c.team)}`).join(" · ") : "No champions cached."}</p>
-          <p style="margin-top:3px">The historical series model selected <strong>${esc(model.selected_model || "—")}</strong> (${(model.features || []).map(esc).join(", ")}) on a time-holdout validation. Title odds recompute whenever games, standings, or injuries update.</p>
+          <p class="small muted" style="margin:5px 0 0">${recent.length ? recent.slice(0, 6).map((c) => `${esc(c.season_label)} ${esc(c.team)}`).join(" · ") : "No champions cached."}</p>
+          <p class="small muted" style="margin:7px 0 0">The series model selected <strong>${esc(model.selected_model || "—")}</strong> (${(model.features || []).map(esc).join(", ")}) on a time-holdout validation. Title odds recompute whenever games, standings, or injuries update.</p>
+          <div class="check-metrics" style="margin-top:12px">
+            <div><span>50%+ playoff odds</span><strong>${fmtInt(rows.filter((r) => Number(r.playoff_odds) >= 0.5).length)}</strong></div>
+            <div><span>Series model holdout</span><strong>${selected.holdout_brier != null ? `Brier ${fmt(selected.holdout_brier, 3)}` : "—"}</strong></div>
+          </div>
+          <button class="btn btn-sm" type="button" data-pf-open="performers" style="margin-top:14px">Playoff performers</button>
         </div>
-        <div class="check-metrics">
-          <div><span>Playoff teams</span><strong>${fmtInt(rows.filter((r) => Number(r.playoff_odds) >= 0.5).length)}+</strong></div>
-          <div><span>Model holdout</span><strong>${selected.holdout_brier != null ? `Brier ${fmt(selected.holdout_brier, 3)}` : "—"}</strong></div>
-        </div>
-        <button class="btn btn-sm" type="button" data-pf-open="performers">Playoff performers</button>
       </div>`;
     $$("#pf-overview-content [data-pf-open]").forEach((btn) => {
       btn.addEventListener("click", () => setPlayoffTab(btn.dataset.pfOpen));
@@ -4098,6 +4137,7 @@
       playoff_player_seasons: "Playoff player seasons",
       playoff_player_career: "Playoff performer careers",
       playoff_title_odds: "Playoff title odds",
+      playoff_projected_bracket: "Projected bracket rows",
     };
     const tableCounts = Object.entries(countLabels).map(([key, label]) => `
       <div class="stat-box">

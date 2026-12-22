@@ -448,6 +448,48 @@ table.data.compact thead th { padding: 8px 11px; }
 .driver-fill { height: 100%; border-radius: 999px; background: var(--ice-500); }
 .driver-val { text-align: right; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* ---------- Playoff bracket ---------- */
+.bracket-pad { padding-top: 14px; }
+.bracket { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.bracket-conference { background: var(--paper-2); border: 1px solid var(--line); border-radius: 10px; padding: 13px; }
+.bracket-conf-title { font-size: 12px; font-weight: 700; color: var(--ink-700); margin-bottom: 10px; }
+.bracket-rounds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+.bracket-round { display: flex; flex-direction: column; min-width: 0; }
+.bracket-round-title { font-size: 10px; font-weight: 650; color: var(--ink-500); margin-bottom: 8px; min-height: 14px; }
+.bracket-matchups { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 9px; }
+.matchup { background: #fff; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+.matchup-team { display: flex; align-items: center; gap: 6px; padding: 6px 7px; border-bottom: 1px solid var(--line-soft); font-size: 11.5px; min-width: 0; }
+.matchup-team:last-child { border-bottom: 0; }
+.matchup-team.winner { background: var(--green-50); font-weight: 650; }
+.matchup-team.loser { color: var(--ink-500); }
+.matchup-team.clickable { cursor: pointer; }
+.matchup-team.clickable:hover { background: var(--ice-50); }
+.matchup-seed { flex: 0 0 auto; min-width: 24px; font-size: 9px; color: var(--ink-400); font-weight: 600; }
+.matchup-team-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.matchup-prob { flex: 0 0 auto; font-size: 10.5px; color: var(--ink-500); font-variant-numeric: tabular-nums; }
+.matchup-team.winner .matchup-prob { color: var(--green-600); font-weight: 700; }
+.bracket-final { grid-column: 1 / -1; background: var(--navy-900); border-radius: 10px; padding: 13px 16px; color: #fff; display: grid; grid-template-columns: auto minmax(240px, 380px) 1fr; gap: 16px; align-items: center; }
+.bracket-final-title { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.07em; color: #93b4d2; }
+.bracket-final-matchup { background: transparent; border-color: rgba(255, 255, 255, 0.18); box-shadow: none; }
+.bracket-final-matchup .matchup-team { border-bottom-color: rgba(255, 255, 255, 0.14); color: #e2edf8; font-size: 12px; }
+.bracket-final-matchup .matchup-team.winner { background: rgba(20, 184, 166, 0.18); color: #fff; }
+.bracket-final-matchup .matchup-team.loser { color: #a7bdd3; }
+.bracket-final-matchup .matchup-seed, .bracket-final-matchup .matchup-prob { color: #9ab6d1; }
+.bracket-final-matchup .matchup-team.winner .matchup-prob { color: #5eead4; }
+.bracket-final-matchup .matchup-team.clickable:hover { background: rgba(255, 255, 255, 0.09); }
+.bracket-champion { font-size: 12px; color: #c4d7e8; text-align: right; }
+.bracket-champion strong { color: #fff; font-size: 14px; }
+@media (max-width: 1100px) {
+  .bracket { grid-template-columns: 1fr; }
+  .bracket-final { grid-template-columns: 1fr; gap: 10px; }
+  .bracket-champion { text-align: left; }
+}
+@media (max-width: 620px) {
+  .bracket-rounds { grid-template-columns: 1fr; }
+  .bracket-matchups { justify-content: flex-start; }
+  .bracket-round-title { margin-top: 8px; }
+}
+
 /* ---------- Models ---------- */
 .metric-card { padding: 16px 18px; }
 .metric-label { font-size: 11.5px; color: var(--ink-500); font-weight: 600; }

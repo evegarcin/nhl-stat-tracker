@@ -117,6 +117,7 @@ def test_playoff_tables_if_present():
         career = pd.read_sql_query("SELECT * FROM playoff_player_career", con)
         odds = pd.read_sql_query("SELECT * FROM playoff_title_odds", con)
         team_hist = pd.read_sql_query("SELECT * FROM playoff_team_seasons", con)
+        bracket = pd.read_sql_query("SELECT * FROM playoff_projected_bracket", con) if "playoff_projected_bracket" in tables else pd.DataFrame()
         meta_row = con.execute(
             "SELECT value FROM metadata WHERE key = 'playoff_analysis_summary'"
         ).fetchone()
@@ -130,6 +131,10 @@ def test_playoff_tables_if_present():
     assert odds["conference_odds"].sum() == pytest.approx(2.0, abs=0.02)
     assert odds["finals_odds"].sum() == pytest.approx(2.0, abs=0.02)
     assert team_hist["champion"].sum() >= 8
+    if not bracket.empty:
+        assert len(bracket) == 15
+        assert set(bracket["round"].unique()) == {1, 2, 3, 4}
+        assert bracket["team_a_prob"].between(0, 1).all()
     if meta_row is not None:
         import json
 
