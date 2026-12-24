@@ -1,6 +1,6 @@
 # Breakout & Rookie Report — through 2025-26
 
-Generated 2026-12-22 17:38 UTC from `data/nhl.db` (snapshot source: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API, 1979–2026). The in-progress season (2026-27) is excluded from full-season leaderboards.
+Generated 2026-12-24 16:57 UTC from `data/nhl.db` (snapshot source: MoneyPuck.com, updated 2026-12-24 06:52:02.569879-05:00; draft picks: NHL.com official API, 1979–2026). The in-progress season (2026-27) is excluded from full-season leaderboards.
 
 **Data credit:** MoneyPuck.com (season stats and 5-on-5 lines) and NHL.com (draft picks). This is descriptive analysis, not a projection model or causal claim.
 

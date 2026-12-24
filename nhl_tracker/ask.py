@@ -63,8 +63,8 @@ Hard rules:
 DATA_NOTES = """DATA NOTES:
 - `season` is the starting calendar year: 2025 = 2025-26, 2026 = 2026-27 (in progress). Use `seasons.is_complete = 1` for completed seasons.
 - `player_season_analysis` is one row per skater-season and excludes goalies. Use `goalie_seasons` or `goalie_season_totals` for goalies.
-- `draft_picks` includes every NHL pick (1979-2026). `player_id` is populated only when the pick was linked to a MoneyPuck player, and `players.birth_date` exists only for players in the MoneyPuck bios. Missing links/birth dates are coverage gaps, not zeroes. Do not estimate a full-population answer from only the linked subset.
-- `nhl_player_details` is targeted enrichment only (not a complete player dimension).
+- `draft_picks` includes every NHL pick (1979-2026), with `birth_date` and `birth_year` enriched from NHL.com stats bios, player search/landing pages, and linked MoneyPuck/NHL player bios. `birth_date_source` records provenance. `player_id` is the MoneyPuck-linked id and is NULL for picks outside MoneyPuck; `nhl_player_id` is the NHL.com id. Rows named `Void` or `Forfeited` are placeholder picks, not players; exclude them from player/draft-pick analyses. Always check `birth_date IS NULL` coverage before computing a full-population percentage; a missing date is a coverage gap, not zero, and must not be estimated.
+- `nhl_player_details` contains NHL.com player landing lookups for targeted MoneyPuck bios and draft-pick search candidates (not every NHL player).
 - `current_season_projections`, `team_playoff_odds`, `team_player_impact`, `team_injuries`, `playoff_title_odds`, and `playoff_projected_bracket` are the latest current-season snapshots, not historical time series.
 - `playoff_series`, `playoff_team_seasons`, `playoff_player_seasons`, and `playoff_player_career` cover historical playoff seasons cached from NHL.com.
 - `metadata` contains build/source/update dates. Query it when the snapshot date or definitions matter.

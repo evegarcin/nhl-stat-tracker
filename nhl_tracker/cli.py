@@ -11,6 +11,13 @@ from .analysis import build_player_season_analysis
 from .clean import load_clean_data
 from .database import write_database
 from .download import download_all
+from .draft_bios import (
+    DRAFT_BIO_COLUMNS,
+    download_historical_bios,
+    enrich_draft_picks_with_bios,
+    load_historical_bios,
+    resolve_remaining_draft_birth_dates,
+)
 from .insights import write_insights_report
 from .model_report import (
     DEFAULT_REPORT_PATH as DEFAULT_MODEL_REPORT_PATH,
@@ -47,6 +54,7 @@ def _resolve_draft_and_bios(
     *,
     refresh: bool,
     nhl_delay: float,
+    nhl_bios_delay: float = 0.3,
 ) -> tuple[dict, dict]:
     """Fetch/link NHL draft picks and enrich bios where needed."""
     draft_manifest = download_draft_picks(
@@ -104,13 +112,69 @@ def _resolve_draft_and_bios(
             clean_data.tables["players"], picks, details
         )
 
+    # Historical NHL stats bios cover drafts outside MoneyPuck's 2008-09+ window.
+    # Fill linked-player dates first, then exact draft-key matches, then use
+    # NHL.com search + landing pages for picks who never appeared in an NHL game.
+    latest_season = int(clean_data.tables["seasons"]["season"].max())
+    bios_manifest = download_historical_bios(
+        raw_dir / "nhl_bios",
+        min_start_year=1967,
+        max_start_year=latest_season,
+        refresh=refresh,
+        delay=nhl_bios_delay,
+    )
+    bios, bios_meta = load_historical_bios(raw_dir / "nhl_bios", bios_manifest)
+    matched_picks, draft_bios_report = enrich_draft_picks_with_bios(
+        matched_picks, bios, clean_data.tables["players"]
+    )
+    matched_picks, search_report = resolve_remaining_draft_birth_dates(
+        matched_picks,
+        raw_dir / "nhl_bios",
+        raw_dir / "nhl_players",
+        refresh=refresh,
+        max_workers=4,
+        delay=min(float(nhl_bios_delay), 0.25),
+    )
+    draft_bios_report["search_landing"] = search_report
+    draft_bios_report["picks_with_birth_date"] = search_report.get(
+        "picks_with_birth_date", draft_bios_report.get("picks_with_birth_date")
+    )
+    draft_bios_report["picks_missing_birth_date"] = search_report.get(
+        "picks_missing_birth_date", draft_bios_report.get("picks_missing_birth_date")
+    )
+    draft_bios_report["birth_date_coverage_pct"] = search_report.get(
+        "birth_date_coverage_pct", draft_bios_report.get("birth_date_coverage_pct")
+    )
+    draft_bios_report["first_round_with_birth_date"] = search_report.get(
+        "first_round_with_birth_date",
+        draft_bios_report.get("first_round_with_birth_date"),
+    )
+    draft_bios_report["first_round_missing_birth_date"] = search_report.get(
+        "first_round_missing_birth_date",
+        draft_bios_report.get("first_round_missing_birth_date"),
+    )
+    draft_bios_report["first_round_coverage_pct"] = search_report.get(
+        "first_round_coverage_pct",
+        draft_bios_report.get("first_round_coverage_pct"),
+    )
+    draft_bios_report["sources"] = search_report.get(
+        "sources", draft_bios_report.get("sources")
+    )
+    # Reload the landing-detail table so the database includes any search-index
+    # candidates fetched while resolving the remaining draft picks.
+    details, details_meta = load_player_details(raw_dir / "nhl_players")
+
     clean_data.tables["draft_picks"] = matched_picks[
-        DRAFT_COLUMNS + ["player_id", "match_method"]
+        DRAFT_COLUMNS
+        + ["player_id", "match_method"]
+        + DRAFT_BIO_COLUMNS
     ].copy()
     clean_data.tables["nhl_player_details"] = details[PLAYER_COLUMNS].copy()
     clean_data.extras = {
         "draft_meta": draft_meta,
         "draft_match_report": match_report,
+        "draft_bios_report": draft_bios_report,
+        "draft_bios_meta": bios_meta,
         "player_details_meta": details_meta,
     }
     return matched_picks, match_report
@@ -134,7 +198,11 @@ def run_build(args: argparse.Namespace) -> int:
 
     # 2. NHL.com draft picks + targeted player-detail enrichment + matching.
     matched_picks, _ = _resolve_draft_and_bios(
-        clean_data, raw_dir, refresh=args.refresh, nhl_delay=args.nhl_delay
+        clean_data,
+        raw_dir,
+        refresh=args.refresh,
+        nhl_delay=args.nhl_delay,
+        nhl_bios_delay=getattr(args, "nhl_bios_delay", 0.3),
     )
 
     # 3. Analysis table and validation.
@@ -423,6 +491,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=1.2,
         help="Seconds to wait between NHL.com API requests (default: 1.2).",
+    )
+    build.add_argument(
+        "--nhl-bios-delay",
+        type=float,
+        default=0.3,
+        help="Seconds to wait between historical NHL stats bio / draft landing requests (default: 0.3).",
     )
     build.add_argument(
         "--data-dir",

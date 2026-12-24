@@ -304,6 +304,8 @@ SELECT
     country_code AS draft_country_code,
     amateur_league AS draft_amateur_league,
     amateur_club AS draft_amateur_club,
+    birth_date AS draft_birth_date,
+    birth_date_source AS draft_birth_date_source,
     match_method
 FROM draft_picks
 WHERE player_id IS NOT NULL;

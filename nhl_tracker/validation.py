@@ -209,6 +209,8 @@ def build_validation_report(clean_data: CleanData) -> dict:
     extras = getattr(clean_data, "extras", {}) or {}
     draft_meta = extras.get("draft_meta") or {}
     draft_match = extras.get("draft_match_report") or {}
+    draft_bios = extras.get("draft_bios_report") or {}
+    draft_bios_meta = extras.get("draft_bios_meta") or {}
     details_meta = extras.get("player_details_meta") or {}
     draft_report: dict = {}
     analysis_report: dict = {}
@@ -250,6 +252,31 @@ def build_validation_report(clean_data: CleanData) -> dict:
                 ),
             ]
         )
+        if draft_bios:
+            missing_pick_dates = int(draft_bios.get("picks_missing_birth_date", 0))
+            first_round_missing = int(
+                draft_bios.get("first_round_missing_birth_date", 0)
+            )
+            coverage_pct = float(draft_bios.get("birth_date_coverage_pct", 0) or 0)
+            checks.append(
+                _check(
+                    "draft_picks: birth_date coverage after NHL bios/search enrichment",
+                    first_round_missing == 0 and coverage_pct >= 99.9,
+                    (
+                        f"{draft_bios.get('picks_with_birth_date', 0)} of "
+                        f"{draft_bios.get('draftable_picks', len(draft))} draftable picks "
+                        f"({coverage_pct:.2f}%) and "
+                        f"{draft_bios.get('first_round_with_birth_date', 0)} of "
+                        f"{draft_bios.get('first_round_picks', 0)} first-round picks have a "
+                        f"birth date; sources {draft_bios.get('sources', {})}"
+                    ),
+                )
+            )
+            if missing_pick_dates:
+                warnings.append(
+                    f"{missing_pick_dates} draftable pick(s) still lack a birth date after "
+                    "NHL historical bios and search/landing enrichment."
+                )
         if draft_match.get("needs_review_ids"):
             unresolved = draft_match["needs_review_ids"]
             warnings.append(
@@ -282,6 +309,8 @@ def build_validation_report(clean_data: CleanData) -> dict:
             },
             "unresolved_needs_review": len(draft_match.get("needs_review_ids", [])),
             "unresolved_examples": draft_match.get("needs_review_examples", []),
+            "birth_dates": draft_bios,
+            "historical_bios": draft_bios_meta,
             "nhl_player_details": details_meta,
         }
 

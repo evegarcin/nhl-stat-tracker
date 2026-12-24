@@ -1048,7 +1048,7 @@ def create_app(
         if row is None:
             abort(404)
         pick = connection.execute(
-            "SELECT amateur_club, amateur_league, first_name, last_name, team_name, player_id FROM draft_picks WHERE draft_year = ? AND overall_pick = ?",
+            "SELECT amateur_club, amateur_league, first_name, last_name, team_name, player_id, nhl_player_id, birth_date, birth_year, birth_date_source FROM draft_picks WHERE draft_year = ? AND overall_pick = ?",
             (draft_year, overall_pick),
         ).fetchone()
         row_dict = _augment_prospect_rows(connection, [dict(row)], draft_year)[0]
@@ -1580,6 +1580,7 @@ def create_app(
         for name, rel in (
             ("money_puck", "data/raw/manifest.json"),
             ("nhl_draft", "data/raw/nhl_draft/manifest.json"),
+            ("nhl_bios", "data/raw/nhl_bios/manifest.json"),
             ("nhl_players", "data/raw/nhl_players/manifest.json"),
             ("game_logs", "data/raw/game_logs/manifest.json"),
             ("ncaa", "data/raw/ncaa/manifest.json"),

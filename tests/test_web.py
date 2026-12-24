@@ -50,7 +50,11 @@ def test_meta_and_overview_endpoints(client):
 
 def test_current_and_player_endpoints(client):
     current = client.get("/api/current?page_size=5&sort=projected_ros_points&order=desc").get_json()
-    assert current["total"] == 690
+    with sqlite3.connect(DB_PATH) as connection:
+        expected_current = connection.execute(
+            "SELECT COUNT(*) FROM current_season_projections"
+        ).fetchone()[0]
+    assert current["total"] == expected_current
     assert len(current["rows"]) == 5
     assert current["rows"][0]["player_name"] == "Connor McDavid"
     assert current["rows"][0]["projected_ros_points"] >= current["rows"][1]["projected_ros_points"]

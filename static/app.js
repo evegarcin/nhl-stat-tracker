@@ -705,6 +705,7 @@
           <div class="dh-stat"><span>Now</span><strong>${esc(currentTeam ? `${currentTeam}${current && current.games_played_to_date ? ` · ${fmtInt(current.games_played_to_date)} GP` : " (NHL)"}` : "Not in NHL")}</strong></div>
           <div class="dh-stat"><span>Drafted from</span><strong>${esc(fromClub || "—")}</strong></div>
           <div class="dh-stat"><span>Draft league</span><strong>${esc(fromLeague || "—")}</strong></div>
+          <div class="dh-stat"><span>Birth date</span><strong>${esc(pick.birth_date || "—")}</strong></div>
           <div class="dh-stat"><span>Height</span><strong>${esc(heightText(row.height_inches))}</strong></div>
           <div class="dh-stat"><span>Weight</span><strong>${esc(row.weight_lbs || "—")} lb</strong></div>
           <div class="dh-stat"><span>Drafted by</span><strong>${esc(pick.team_name || row.team_abbrev || "—")}</strong></div>
@@ -4282,11 +4283,18 @@
         notes: "Matched to MoneyPuck players with name/position/age checks and name-key fallbacks.",
       },
       {
+        title: "NHL historical bios",
+        sub: "NHL stats bios + search index for draft-pick birth dates",
+        url: "https://api.nhle.com/stats/rest/en/skater/bios",
+        manifest: manifests.nhl_bios,
+        notes: "Season-by-season NHL bios cover drafted players in every era; search/landing lookups fill never-played picks with draftDetails verification.",
+      },
+      {
         title: "NHL player details",
-        sub: "Targeted NHL.com landing-page enrichment for ambiguous players",
+        sub: "NHL.com landing-page lookups for player and draft-pick bios",
         url: source.draft_url || "https://api-web.nhle.com/",
         manifest: manifests.nhl_players,
-        notes: "Fills bio fields (birth date, height, weight, nationality) for matched players.",
+        notes: "Fills birth dates and bio fields for MoneyPuck players and draft-pick search candidates.",
       },
       {
         title: "NHL standings & injuries",

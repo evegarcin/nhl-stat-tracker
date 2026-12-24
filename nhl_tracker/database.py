@@ -149,6 +149,7 @@ def write_database(
         extras = getattr(clean_data, "extras", {}) or {}
         draft_meta = extras.get("draft_meta") or {}
         draft_report = extras.get("draft_match_report") or {}
+        draft_bios = extras.get("draft_bios_report") or {}
         details_meta = extras.get("player_details_meta") or {}
         if draft_meta:
             metadata_rows.extend(
@@ -196,6 +197,40 @@ def write_database(
                     (
                         "nhl_player_details_count",
                         str(details_meta.get("players", "")),
+                    ),
+                    (
+                        "draft_birth_date_source",
+                        "NHL.com statistics bios (season-by-season), NHL.com player search "
+                        "index and player landing pages (draftDetails-verified).",
+                    ),
+                    (
+                        "draft_birth_date_summary",
+                        json.dumps(
+                            {
+                                "picks_with_birth_date": draft_bios.get(
+                                    "picks_with_birth_date"
+                                ),
+                                "picks_total": draft_bios.get("picks_total"),
+                                "draftable_picks": draft_bios.get("draftable_picks"),
+                                "placeholder_picks": draft_bios.get(
+                                    "placeholder_picks"
+                                ),
+                                "birth_date_coverage_pct": draft_bios.get(
+                                    "birth_date_coverage_pct"
+                                ),
+                                "first_round_with_birth_date": draft_bios.get(
+                                    "first_round_with_birth_date"
+                                ),
+                                "first_round_picks": draft_bios.get(
+                                    "first_round_picks"
+                                ),
+                                "first_round_coverage_pct": draft_bios.get(
+                                    "first_round_coverage_pct"
+                                ),
+                                "sources": draft_bios.get("sources", {}),
+                            },
+                            sort_keys=True,
+                        ),
                     ),
                     (
                         "rookie_definition",

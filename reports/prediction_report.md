@@ -1,12 +1,12 @@
 # Prediction Report — 2026-27 current season & 2026 NHL draft prospects
 
-Generated 2026-12-22 20:22 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-22 06:51:24.789101-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
+Generated 2026-12-24 16:57 UTC from `data/nhl.db` and cached MoneyPuck game logs. Data snapshot: MoneyPuck.com, updated 2026-12-24 06:52:02.569879-05:00; draft picks: NHL.com official API. This is a statistical projection with explicit uncertainty, not a guarantee.
 
 **Data credit:** MoneyPuck.com (season stats, game logs, lines) and NHL.com (draft picks).
 
 ## 0. Executive summary
 
-- **Current-season model (2026-27):** 690 projected skaters with ≥ 10 GP. On the 2025-26 holdout (n = 686), rate RMSE = 0.1605 points per team game vs 0.1973 for the current-pace baseline; R² = 0.717 vs 0.572; Spearman = 0.829 vs 0.774. Returning-player model beats the 50/50 current+prior blend (0.1649 vs 0.1824 RMSE); rookie model beats current pace (0.1321 vs 0.1748).
+- **Current-season model (2026-27):** 694 projected skaters with ≥ 10 GP. On the 2025-26 holdout (n = 686), rate RMSE = 0.1605 points per team game vs 0.1973 for the current-pace baseline; R² = 0.717 vs 0.572; Spearman = 0.829 vs 0.774. Returning-player model beats the 50/50 current+prior blend (0.1649 vs 0.1824 RMSE); rookie model beats current pace (0.1321 vs 0.1748).
 
 - **Current-season leaders:** Connor McDavid projects to 79.1 rest-of-season points (projected final 161.1); the full leaderboard and prediction intervals are below and in CSV.
 
@@ -130,43 +130,43 @@ _2025-26 holdout coverage uses the OOF half-widths (which include the holdout se
 
 | Player | Team | Age | Draft | Type | GP | Pts to date | Current PPG | Prior PPG | Proj ROS pts | Proj final pts | 80% PI (ROS pts) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Connor McDavid | EDM | 29 | 2015 R1 #1 | Returning | 39 | 82 | 2.103 | 1.683 | 79.1 | 161.1 | [70.4, 87.7] |
-| Leon Draisaitl | EDM | 30 | 2014 R1 #3 | Returning | 39 | 68 | 1.744 | 1.492 | 65.9 | 133.9 | [57.3, 74.5] |
-| Nikita Kucherov | TBL | 33 | 2011 R2 #58 | Returning | 29 | 38 | 1.310 | 1.711 | 58.6 | 96.6 | [49.3, 67.8] |
-| Nathan MacKinnon | COL | 31 | 2013 R1 #1 | Returning | 21 | 32 | 1.524 | 1.588 | 56.8 | 88.8 | [47.6, 66.1] |
-| Macklin Celebrini | SJS | 20 | 2024 R1 #1 | Returning | 37 | 52 | 1.405 | 1.402 | 55.9 | 107.9 | [47.3, 64.5] |
-| Kirill Kaprizov | MIN | 29 | 2015 R5 #135 | Returning | 35 | 54 | 1.543 | 1.141 | 54.2 | 108.2 | [45.4, 63.0] |
-| Jason Robertson | DAL | 27 | 2017 R2 #39 | Returning | 35 | 44 | 1.257 | 1.171 | 53.9 | 97.9 | [44.5, 63.3] |
-| Jack Hughes | NJD | 25 | 2019 R1 #1 | Returning | 37 | 50 | 1.351 | 1.262 | 53.7 | 103.7 | [44.7, 62.7] |
-| Mikko Rantanen | DAL | 29 | 2015 R1 #10 | Returning | 34 | 42 | 1.235 | 1.203 | 53.2 | 95.2 | [43.8, 62.6] |
-| Evan Bouchard | EDM | 26 | 2018 R1 #10 | Returning | 39 | 56 | 1.436 | 1.159 | 53.0 | 109.0 | [44.4, 61.6] |
-| Sebastian Aho | CAR | 29 | 2015 R2 #35 | Returning | 36 | 48 | 1.333 | 1.013 | 50.0 | 98.0 | [40.8, 59.2] |
-| Jack Eichel | VGK | 29 | 2015 R1 #2 | Returning | 37 | 44 | 1.189 | 1.216 | 49.8 | 93.8 | [40.8, 58.8] |
-| Artemi Panarin | LAK | 34 | Undrafted | Returning | 30 | 38 | 1.267 | 1.077 | 48.6 | 86.6 | [39.0, 58.2] |
-| Matthew Tkachuk | FLA | 28 | 2016 R1 #6 | Returning | 35 | 44 | 1.257 | 1.097 | 48.5 | 92.5 | [39.5, 57.5] |
-| Wyatt Johnston | DAL | 23 | 2021 R1 #23 | Returning | 33 | 38 | 1.152 | 1.049 | 48.4 | 86.4 | [39.0, 57.8] |
-| David Pastrnak | BOS | 30 | 2014 R1 #25 | Returning | 30 | 35 | 1.167 | 1.299 | 48.1 | 83.1 | [38.9, 57.3] |
-| Matt Boldy | MIN | 25 | 2019 R1 #12 | Returning | 38 | 43 | 1.132 | 1.118 | 46.9 | 89.9 | [38.1, 55.7] |
-| Mitch Marner | VGK | 29 | 2015 R1 #4 | Returning | 35 | 43 | 1.229 | 0.988 | 46.5 | 89.5 | [37.5, 55.5] |
-| Kyle Connor | WPG | 29 | 2015 R1 #17 | Returning | 38 | 46 | 1.211 | 1.122 | 46.5 | 92.5 | [37.7, 55.3] |
-| Mark Scheifele | WPG | 33 | 2011 R1 #7 | Returning | 38 | 42 | 1.105 | 1.256 | 45.8 | 87.8 | [37.0, 54.6] |
+| Connor McDavid | EDM | 29.0 | 2015 R1 #1 | Returning | 39 | 82 | 2.103 | 1.683 | 79.1 | 161.1 | [70.4, 87.7] |
+| Leon Draisaitl | EDM | 30.0 | 2014 R1 #3 | Returning | 39 | 68 | 1.744 | 1.492 | 65.9 | 133.9 | [57.3, 74.5] |
+| Nikita Kucherov | TBL | 33.0 | 2011 R2 #58 | Returning | 30 | 39 | 1.300 | 1.711 | 57.3 | 96.3 | [48.3, 66.3] |
+| Nathan MacKinnon | COL | 31.0 | 2013 R1 #1 | Returning | 21 | 32 | 1.524 | 1.588 | 56.8 | 88.8 | [47.6, 66.0] |
+| Macklin Celebrini | SJS | 20.0 | 2024 R1 #1 | Returning | 38 | 54 | 1.421 | 1.402 | 55.1 | 109.1 | [46.7, 63.6] |
+| Evan Bouchard | EDM | 26.0 | 2018 R1 #10 | Returning | 39 | 56 | 1.436 | 1.159 | 53.0 | 109.0 | [44.4, 61.6] |
+| Kirill Kaprizov | MIN | 29.0 | 2015 R5 #135 | Returning | 36 | 55 | 1.528 | 1.141 | 52.8 | 107.8 | [44.2, 61.5] |
+| Jack Hughes | NJD | 25.0 | 2019 R1 #1 | Returning | 38 | 51 | 1.342 | 1.262 | 52.5 | 103.5 | [43.6, 61.3] |
+| Jason Robertson | DAL | 27.0 | 2017 R2 #39 | Returning | 36 | 45 | 1.250 | 1.171 | 52.3 | 97.3 | [43.1, 61.5] |
+| Mikko Rantanen | DAL | 29.0 | 2015 R1 #10 | Returning | 34 | 42 | 1.235 | 1.203 | 51.5 | 93.5 | [42.3, 60.7] |
+| Sebastian Aho | CAR | 29.0 | 2015 R2 #35 | Returning | 36 | 48 | 1.333 | 1.013 | 50.0 | 98.0 | [40.8, 59.2] |
+| Artemi Panarin | LAK | 34.0 | Undrafted | Returning | 31 | 42 | 1.355 | 1.077 | 49.9 | 91.9 | [40.5, 59.3] |
+| Matthew Tkachuk | FLA | 28.0 | 2016 R1 #6 | Returning | 35 | 44 | 1.257 | 1.097 | 48.5 | 92.5 | [39.5, 57.5] |
+| Jack Eichel | VGK | 29.0 | 2015 R1 #2 | Returning | 38 | 44 | 1.158 | 1.216 | 48.2 | 92.2 | [39.4, 57.0] |
+| Wyatt Johnston | DAL | 23.0 | 2021 R1 #23 | Returning | 34 | 40 | 1.176 | 1.049 | 48.1 | 88.1 | [38.9, 57.3] |
+| David Pastrnak | BOS | 30.0 | 2014 R1 #25 | Returning | 31 | 36 | 1.161 | 1.299 | 47.2 | 83.2 | [38.2, 56.2] |
+| Kyle Connor | WPG | 29.0 | 2015 R1 #17 | Returning | 39 | 47 | 1.205 | 1.122 | 45.5 | 92.5 | [36.9, 54.1] |
+| Matt Boldy | MIN | 25.0 | 2019 R1 #12 | Returning | 39 | 43 | 1.103 | 1.118 | 45.5 | 88.5 | [36.9, 54.1] |
+| Mitch Marner | VGK | 29.0 | 2015 R1 #4 | Returning | 36 | 44 | 1.222 | 0.988 | 45.5 | 89.5 | [36.7, 54.3] |
+| Jake Guentzel | TBL | 31.0 | 2013 R3 #77 | Returning | 37 | 39 | 1.054 | 1.086 | 44.9 | 83.9 | [35.9, 53.9] |
 
 
 **Top rookie/no-prior projections**
 
 | Player | Team | Age | Draft | GP | Pts to date | Current PPG | Proj ROS pts | Proj final pts | 80% PI (ROS pts) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cole Hutson | WSH | 20 | 2024 R2 #43 | 34 | 33 | 0.971 | 39.1 | 72.1 | [31.0, 47.1] |
-| Ivar Stenberg | SJS | 19 | 2026 R1 #2 | 39 | 32 | 0.821 | 34.0 | 66.0 | [26.8, 41.2] |
-| Trevor Connelly | VGK | 20 | 2024 R1 #19 | 37 | 26 | 0.703 | 28.7 | 54.7 | [21.2, 36.2] |
-| Roman Kantserov | CHI | 22 | 2023 R2 #44 | 36 | 25 | 0.694 | 28.1 | 53.1 | [20.5, 35.8] |
-| T.J. Hughes | COL | 24 | Undrafted | 36 | 24 | 0.667 | 27.0 | 51.0 | [19.4, 34.7] |
-| Jonathan Lekkerimki | VAN | 22 | 2022 R1 #15 | 39 | 24 | 0.615 | 25.6 | 49.6 | [18.4, 32.7] |
-| Tristan Luneau | ANA | 22 | 2022 R2 #53 | 38 | 22 | 0.579 | 24.0 | 46.0 | [16.7, 31.4] |
-| Gavin McKenna | TOR | 18 | 2026 R1 #1 | 36 | 21 | 0.583 | 22.8 | 43.8 | [15.5, 30.2] |
+| Cole Hutson | WSH | 20.0 | 2024 R2 #43 | 34 | 33 | 0.971 | 39.1 | 72.1 | [31.0, 47.1] |
+| Ivar Stenberg | SJS | 19.0 | 2026 R1 #2 | 39 | 32 | 0.821 | 33.2 | 65.2 | [26.2, 40.2] |
+| Trevor Connelly | VGK | 20.0 | 2024 R1 #19 | 38 | 26 | 0.684 | 28.1 | 54.1 | [20.8, 35.5] |
+| Roman Kantserov | CHI | 22.0 | 2023 R2 #44 | 36 | 25 | 0.694 | 28.1 | 53.1 | [20.5, 35.8] |
+| T.J. Hughes | COL | 24.0 | Undrafted | 36 | 24 | 0.667 | 27.0 | 51.0 | [19.4, 34.7] |
+| Jonathan Lekkerimki | VAN | 22.0 | 2022 R1 #15 | 39 | 24 | 0.615 | 25.6 | 49.6 | [18.4, 32.7] |
+| Tristan Luneau | ANA | 22.0 | 2022 R2 #53 | 39 | 22 | 0.564 | 23.6 | 45.6 | [16.4, 30.8] |
+| Gavin McKenna | TOR | 18.0 | 2026 R1 #1 | 37 | 21 | 0.568 | 22.4 | 43.4 | [15.3, 29.6] |
 
 
-All 690 projected skaters with ≥ 10 GP (including 80%/95% intervals and model features) are in `reports/predictions/current_season_projections.csv`.
+All 694 projected skaters with ≥ 10 GP (including 80%/95% intervals and model features) are in `reports/predictions/current_season_projections.csv`.
 
 ![Current-season holdout calibration](model_diagnostics/current_holdout_calibration.png)
 
@@ -395,7 +395,7 @@ python -m nhl_tracker model --refresh # re-download game logs + NCAA + combine, 
 
 ## 4. Caveats
 
-- **Cutoff and target:** historical training/validation snapshots use Dec 21 data; the live 2026-27 snapshot uses the latest cached game date (20261221; 589 games). Training seasons are 2021-22 through 2025-26, all 82-game seasons; 2020-21 (56 games) is not used. The target is rest-of-season points per remaining team game, so projections assume the player remains available for team games; no injury model is included.
+- **Cutoff and target:** historical training/validation snapshots use Dec 21 data; the live 2026-27 snapshot uses the latest cached game date (20261222; 600 games). Training seasons are 2021-22 through 2025-26, all 82-game seasons; 2020-21 (56 games) is not used. The target is rest-of-season points per remaining team game, so projections assume the player remains available for team games; no injury model is included.
 - **Heteroskedasticity and non-normality are present in the current-season residuals.** This is why inference uses robust covariance and intervals use conformal residuals. Do not interpret classical OLS standard errors or normal-theory prediction intervals from this model.
 - **Current-season model inputs:** current PPG, prior PPG, GP at cutoff, a PPG×GP reliability interaction, power-play time share, on-ice xG%, age, and position for returning skaters; current PPG, GP, and the interaction for rookies. Teammate quality is in `player_season_analysis` but was not retained: current-season line data is full-season/leaky, and exploratory prior-season teammate/role context added collinearity (VIF > 6) without a meaningful validation gain.
 - **Prospect probability calibration drift:** the 2016–2018 holdout had a 29.0% regular rate versus 35.1% in 2008–2015, so the holdout over-predicted in level (Hosmer–Lemeshow p < 0.001). The final model refits on 2008–2018, but 2026 probabilities should be treated as relative rankings with a few points of possible level error. The goalie model is based on only 67 regular events across 241 picks.

@@ -215,6 +215,10 @@ def _tables():
                 "amateur_club": "Erie",
                 "player_id": 1000001,
                 "match_method": "name_exact",
+                "nhl_player_id": 1000001,
+                "birth_date": "2000-01-01",
+                "birth_year": 2000,
+                "birth_date_source": "linked_player_bio",
             }
         ]
     )
@@ -360,6 +364,7 @@ def test_draft_and_rookie_views(conn):
     assert draft["draft_round"] == 1
     assert draft["draft_overall_pick"] == 1
     assert draft["draft_team_abbrev"] == "EDM"
+    assert draft["draft_birth_date"] == "2000-01-01"
     assert draft["match_method"] == "name_exact"
 
     rookies = conn.execute("SELECT * FROM rookie_seasons").fetchall()

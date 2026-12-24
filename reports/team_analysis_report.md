@@ -1,6 +1,6 @@
 # Team Analysis — Playoff Odds, Load-Bearing Players, and Injuries
 
-Generated 2026-12-22T20:41:39+00:00 from NHL standings, ESPN injuries, and cached MoneyPuck game logs through **20261221**.
+Generated 2026-12-24T16:58:05+00:00 from NHL standings, ESPN injuries, and cached MoneyPuck game logs through **20261222**.
 
 ## Method
 
@@ -15,35 +15,35 @@ Generated 2026-12-22T20:41:39+00:00 from NHL standings, ESPN injuries, and cache
 | Team | Conf | Pts | GP | xG% | Playoff odds | Healthy odds | Injury impact | Top scorer | Load-bearing player |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
 | CAR | E | 57 | 36 | 0.596 | 100.0% | 100.0% | +0.0% | Sebastian Aho | Jackson Blake |
-| MIN | W | 55 | 38 | 0.545 | 100.0% | 100.0% | -0.0% | Kirill Kaprizov | Quinn Hughes |
 | EDM | W | 58 | 39 | 0.476 | 100.0% | 100.0% | +0.0% | Connor McDavid | Evan Bouchard |
-| VGK | W | 49 | 37 | 0.526 | 100.0% | 99.9% | -0.1% | Jack Eichel | Tomas Hertl |
-| NJD | E | 54 | 37 | 0.539 | 99.9% | 100.0% | +0.1% | Jack Hughes | Arseny Gritsyuk |
-| OTT | E | 51 | 38 | 0.537 | 99.7% | 99.4% | -0.3% | Tim Sttzle | Tim Sttzle |
-| COL | W | 49 | 36 | 0.547 | 99.1% | 99.0% | -0.1% | Nathan MacKinnon | Cale Makar |
-| FLA | E | 47 | 37 | 0.496 | 95.4% | 94.7% | -0.7% | Matthew Tkachuk | Aaron Ekblad |
-| TBL | E | 44 | 36 | 0.540 | 94.1% | 89.6% | -4.5% | Nikita Kucherov | Nikita Kucherov |
-| NSH | W | 45 | 36 | 0.487 | 84.7% | 84.8% | +0.1% | Filip Forsberg | Adam Wilsby |
-| MTL | E | 43 | 37 | 0.517 | 83.5% | 70.2% | -13.4% | Nick Suzuki | Lane Hutson |
-| DAL | W | 44 | 35 | 0.510 | 80.6% | 87.4% | +6.8% | Jason Robertson | Mikko Rantanen |
-| WSH | E | 38 | 34 | 0.558 | 69.4% | 63.0% | -6.3% | Cole Hutson | Cole Hutson |
-| UTA | W | 45 | 39 | 0.547 | 63.1% | 58.6% | -4.6% | Clayton Keller | John Marino |
-| NYI | E | 41 | 36 | 0.486 | 55.8% | 54.2% | -1.5% | Matthew Schaefer | Mathew Barzal |
-| BUF | E | 41 | 36 | 0.506 | 54.4% | 57.1% | +2.7% | Tage Thompson | Zach Benson |
-| STL | W | 44 | 38 | 0.494 | 53.2% | 52.9% | -0.2% | Robert Thomas | Jimmy Snuggerud |
-| SEA | W | 37 | 35 | 0.439 | 32.6% | 46.0% | +13.4% | Matty Beniers | Berkly Catton |
-| SJS | W | 39 | 39 | 0.470 | 28.5% | 24.3% | -4.2% | Macklin Celebrini | Macklin Celebrini |
-| NYR | E | 39 | 37 | 0.503 | 27.3% | 27.5% | +0.2% | Adam Fox | Adam Fox |
-| ANA | W | 37 | 38 | 0.464 | 23.6% | 19.1% | -4.6% | Cutter Gauthier | Tristan Luneau |
-| WPG | W | 41 | 38 | 0.473 | 18.8% | 16.2% | -2.6% | Kyle Connor | Josh Morrissey |
-| LAK | W | 31 | 34 | 0.506 | 15.6% | 9.5% | -6.1% | Artemi Panarin | Brandt Clarke |
-| BOS | E | 39 | 36 | 0.505 | 7.8% | 33.7% | +25.9% | David Pastrnak | Hampus Lindholm |
-| CBJ | E | 35 | 35 | 0.478 | 6.5% | 6.7% | +0.2% | Zach Werenski | Damon Severson |
-| PHI | E | 37 | 39 | 0.472 | 4.2% | 1.8% | -2.5% | Matvei Michkov | Denver Barkey |
-| PIT | E | 33 | 36 | 0.518 | 1.4% | 1.8% | +0.4% | Evgeni Malkin | Rutger McGroarty |
-| DET | E | 31 | 36 | 0.490 | 0.8% | 0.4% | -0.4% | Lucas Raymond | Alex DeBrincat |
-| CGY | W | 32 | 37 | 0.457 | 0.2% | 2.4% | +2.2% | Joel Farabee | Zayne Parekh |
-| TOR | E | 30 | 38 | 0.477 | 0.1% | 0.1% | -0.0% | Auston Matthews | Auston Matthews |
+| MIN | W | 55 | 39 | 0.548 | 100.0% | 99.8% | -0.1% | Kirill Kaprizov | Quinn Hughes |
+| VGK | W | 49 | 38 | 0.525 | 100.0% | 99.7% | -0.2% | Jack Eichel | Tomas Hertl |
+| NJD | E | 54 | 38 | 0.539 | 99.7% | 99.9% | +0.2% | Jack Hughes | Arseny Gritsyuk |
+| OTT | E | 51 | 38 | 0.537 | 99.6% | 99.4% | -0.2% | Tim Sttzle | Tim Sttzle |
+| COL | W | 49 | 36 | 0.549 | 99.2% | 99.1% | -0.1% | Nathan MacKinnon | Devon Toews |
+| FLA | E | 47 | 37 | 0.495 | 93.7% | 93.9% | +0.2% | Matthew Tkachuk | Aaron Ekblad |
+| TBL | E | 45 | 37 | 0.538 | 90.2% | 86.8% | -3.5% | Nikita Kucherov | Jake Guentzel |
+| DAL | W | 46 | 36 | 0.517 | 83.4% | 90.6% | +7.3% | Jason Robertson | Miro Heiskanen |
+| MTL | E | 44 | 38 | 0.519 | 78.2% | 66.0% | -12.2% | Nick Suzuki | Lane Hutson |
+| NSH | W | 46 | 37 | 0.481 | 77.4% | 78.1% | +0.8% | Filip Forsberg | Adam Wilsby |
+| WSH | E | 38 | 34 | 0.558 | 65.4% | 60.4% | -5.0% | Cole Hutson | Cole Hutson |
+| BUF | E | 43 | 37 | 0.505 | 63.8% | 64.2% | +0.4% | Tage Thompson | Zach Benson |
+| NYI | E | 43 | 37 | 0.484 | 61.2% | 61.4% | +0.2% | Matthew Schaefer | Matthew Schaefer |
+| STL | W | 46 | 39 | 0.496 | 57.3% | 58.0% | +0.6% | Robert Thomas | Jimmy Snuggerud |
+| UTA | W | 45 | 39 | 0.547 | 57.1% | 53.3% | -3.8% | Clayton Keller | John Marino |
+| SJS | W | 41 | 40 | 0.470 | 37.2% | 34.7% | -2.5% | Macklin Celebrini | Macklin Celebrini |
+| ANA | W | 39 | 39 | 0.466 | 31.1% | 25.8% | -5.4% | Cutter Gauthier | Tristan Luneau |
+| NYR | E | 41 | 38 | 0.501 | 29.9% | 33.0% | +3.1% | Adam Fox | Adam Fox |
+| WPG | W | 43 | 39 | 0.480 | 25.1% | 19.8% | -5.2% | Kyle Connor | Dylan Samberg |
+| LAK | W | 33 | 35 | 0.500 | 17.7% | 12.5% | -5.2% | Artemi Panarin | Brandt Clarke |
+| SEA | W | 37 | 36 | 0.438 | 14.5% | 27.7% | +13.2% | Matty Beniers | Jared McCann |
+| CBJ | E | 37 | 36 | 0.478 | 9.2% | 10.4% | +1.3% | Zach Werenski | Zach Werenski |
+| PHI | E | 37 | 39 | 0.472 | 4.0% | 2.0% | -1.9% | Matvei Michkov | Denver Barkey |
+| BOS | E | 39 | 37 | 0.507 | 3.7% | 21.3% | +17.6% | David Pastrnak | Hampus Lindholm |
+| DET | E | 33 | 37 | 0.495 | 0.9% | 0.6% | -0.3% | Lucas Raymond | Alex DeBrincat |
+| PIT | E | 33 | 37 | 0.517 | 0.6% | 0.7% | +0.1% | Evgeni Malkin | Rutger McGroarty |
+| CGY | W | 32 | 38 | 0.453 | 0.1% | 0.9% | +0.8% | Joel Farabee | Zayne Parekh |
+| TOR | E | 30 | 39 | 0.473 | 0.0% | 0.0% | -0.0% | Auston Matthews | Auston Matthews |
 | CHI | W | 28 | 36 | 0.441 | 0.0% | 0.0% | +0.0% | Connor Bedard | Ian Cole |
 | VAN | W | 18 | 39 | 0.408 | 0.0% | 0.0% | +0.0% | Brock Boeser | Kirill Kudryavtsev |
 
@@ -54,30 +54,30 @@ Generated 2026-12-22T20:41:39+00:00 from NHL standings, ESPN injuries, and cache
 | Evan Bouchard | EDM | 39 | 0 | 19.6 | +0.25 | +0.000 | +0.77 | +7.2 | +0.0% | On-ice xG | Load-bearing |
 | Connor McDavid | EDM | 39 | 0 | 16.7 | +0.28 | +0.000 | +0.58 | +6.8 | +0.0% | On-ice xG | Load-bearing |
 | Leon Draisaitl | EDM | 39 | 0 | 16.3 | +0.25 | +0.000 | +0.44 | +5.8 | +0.0% | On-ice xG | Load-bearing |
-| Zach Benson | BUF | 34 | 2 | 14.9 | +0.19 | +0.025 | +0.44 | +5.4 | +29.8% | On-ice xG | Load-bearing |
-| Quinn Hughes | MIN | 32 | 6 | 23.1 | +0.24 | +0.038 | +0.23 | +5.2 | +0.3% | On-ice xG | Load-bearing |
 | Vasily Podkolzin | EDM | 39 | 0 | 15.2 | +0.23 | +0.000 | +0.39 | +5.2 | +0.0% | On-ice xG | Load-bearing |
 | Kirill Kudryavtsev | VAN | 10 | 0 | 16.5 | +0.22 | +0.000 | +0.38 | +5.0 | +0.0% | On-ice xG | Load-bearing |
-| Macklin Celebrini | SJS | 37 | 2 | 16.4 | +0.21 | -0.006 | +0.40 | +5.0 | +18.2% | On-ice xG | Load-bearing |
-| Adam Fox | NYR | 36 | 1 | 16.8 | +0.22 | +0.023 | +0.18 | +4.6 | +17.3% | On-ice xG | Load-bearing |
-| Damon Severson | CBJ | 33 | 0 | 19.4 | +0.11 | +0.000 | +0.58 | +4.6 | +5.0% | Goal differential | Load-bearing |
-| Zach Werenski | CBJ | 35 | 0 | 21.5 | +0.11 | +0.000 | +0.57 | +4.6 | +5.0% | Goal differential | Load-bearing |
-| Hampus Lindholm | BOS | 31 | 0 | 16.9 | +0.22 | +0.000 | +0.19 | +4.5 | +14.7% | On-ice xG | Load-bearing |
-| Tristan Luneau | ANA | 38 | 0 | 18.2 | +0.20 | +0.000 | +0.29 | +4.4 | +14.5% | On-ice xG | Load-bearing |
-| Auston Matthews | TOR | 38 | 0 | 16.0 | +0.18 | +0.000 | +0.32 | +4.2 | +0.1% | On-ice xG | Load-bearing |
+| Zach Benson | BUF | 35 | 2 | 14.9 | +0.17 | +0.026 | +0.43 | +5.0 | +27.3% | On-ice xG | Load-bearing |
+| Zach Werenski | CBJ | 36 | 0 | 21.5 | +0.13 | +0.000 | +0.61 | +5.0 | +6.8% | Goal differential | Load-bearing |
+| Damon Severson | CBJ | 34 | 0 | 19.5 | +0.13 | +0.000 | +0.58 | +4.8 | +6.8% | Goal differential | Load-bearing |
+| Macklin Celebrini | SJS | 38 | 2 | 16.4 | +0.21 | -0.005 | +0.39 | +4.7 | +20.1% | On-ice xG | Load-bearing |
+| Adam Fox | NYR | 37 | 1 | 16.8 | +0.22 | +0.024 | +0.23 | +4.7 | +18.7% | On-ice xG | Load-bearing |
+| Hampus Lindholm | BOS | 31 | 0 | 16.9 | +0.22 | +0.000 | +0.22 | +4.5 | +8.1% | On-ice xG | Load-bearing |
+| Auston Matthews | TOR | 39 | 0 | 16.0 | +0.19 | +0.000 | +0.34 | +4.4 | +0.0% | On-ice xG | Load-bearing |
+| Tristan Luneau | ANA | 39 | 0 | 18.2 | +0.19 | +0.000 | +0.29 | +4.2 | +16.7% | On-ice xG | Load-bearing |
+| Brandt Clarke | LAK | 35 | 0 | 16.7 | +0.21 | +0.000 | +0.12 | +4.2 | +10.8% | On-ice xG | Load-bearing |
+| Quinn Hughes | MIN | 33 | 6 | 23.0 | +0.21 | +0.034 | +0.15 | +4.2 | +0.5% | On-ice xG | Load-bearing |
+| Lane Hutson | MTL | 38 | 0 | 20.6 | +0.25 | +0.000 | +0.01 | +4.0 | +19.7% | On-ice xG | Load-bearing |
+| Artemi Panarin | LAK | 31 | 4 | 15.6 | +0.21 | +0.007 | +0.09 | +4.0 | +10.3% | On-ice xG | Load-bearing |
 | Mattias Ekholm | EDM | 37 | 2 | 17.5 | +0.11 | +0.042 | +0.42 | +4.0 | +0.0% | Goal differential | Load-bearing |
-| Cole Hutson | WSH | 34 | 0 | 16.5 | +0.15 | +0.000 | +0.26 | +3.9 | +20.5% | On-ice xG | Load-bearing |
-| Brandt Clarke | LAK | 34 | 0 | 16.7 | +0.20 | +0.000 | +0.10 | +3.9 | +8.9% | On-ice xG | Load-bearing |
-| Artemi Panarin | LAK | 30 | 4 | 15.7 | +0.21 | +0.004 | +0.03 | +3.8 | +8.8% | On-ice xG | Load-bearing |
-| Mikko Rantanen | DAL | 34 | 0 | 15.2 | +0.14 | +0.000 | +0.29 | +3.8 | +11.4% | On-ice xG | Load-bearing |
-| Lane Hutson | MTL | 37 | 0 | 20.5 | +0.24 | +0.000 | -0.01 | +3.8 | +16.9% | On-ice xG | Load-bearing |
-| Nikita Kucherov | TBL | 29 | 7 | 15.3 | +0.15 | +0.046 | +0.19 | +3.8 | +9.2% | On-ice xG | Load-bearing |
-| Adrian Kempe | LAK | 33 | 1 | 15.1 | +0.17 | +0.019 | +0.11 | +3.7 | +8.6% | On-ice xG | Load-bearing |
+| Cole Hutson | WSH | 34 | 0 | 16.5 | +0.15 | +0.000 | +0.26 | +3.9 | +21.0% | On-ice xG | Load-bearing |
+| Adrian Kempe | LAK | 34 | 1 | 15.0 | +0.17 | +0.020 | +0.16 | +3.8 | +10.1% | On-ice xG | Load-bearing |
+| Dylan Samberg | WPG | 39 | 0 | 19.1 | +0.18 | +0.000 | +0.23 | +3.8 | +14.2% | On-ice xG | Load-bearing |
+| Jake Guentzel | TBL | 37 | 0 | 15.0 | +0.14 | +0.000 | +0.35 | +3.8 | +12.6% | On-ice xG | Load-bearing |
+| Devon Toews | COL | 36 | 0 | 17.9 | +0.17 | +0.000 | +0.20 | +3.8 | +2.5% | On-ice xG | Load-bearing |
+| Brandon Hagel | TBL | 22 | 3 | 14.3 | +0.21 | -0.006 | +0.07 | +3.7 | +6.4% | On-ice xG | Load-bearing |
 | John Marino | UTA | 16 | 23 | 18.1 | +0.08 | +0.061 | +0.40 | +3.6 | +20.1% | Goal differential | Load-bearing |
-| Brandon Hagel | TBL | 22 | 3 | 14.3 | +0.20 | -0.006 | +0.07 | +3.6 | +3.7% | On-ice xG | Load-bearing |
-| Jake Guentzel | TBL | 36 | 0 | 15.0 | +0.12 | +0.000 | +0.35 | +3.6 | +8.9% | On-ice xG | Load-bearing |
 
 ## Current injuries / IR
 
-108 listed injuries, 84 on IR.
+114 listed injuries, 83 on IR.
 

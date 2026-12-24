@@ -38,6 +38,24 @@ def test_draft_join_key_cases(con):
     assert mcdavid["player_name"] == "Connor McDavid"
     assert mcdavid["player_id"] == 8478402
 
+    first_round_coverage = con.execute(
+        """
+        SELECT COUNT(*), SUM(birth_date IS NOT NULL)
+        FROM draft_picks
+        WHERE round = 1 AND UPPER(player_name) NOT IN ('VOID', 'FORFEITED')
+        """
+    ).fetchone()
+    assert tuple(first_round_coverage) == (1301, 1301)
+    birth_coverage = con.execute(
+        """
+        SELECT COUNT(*), SUM(birth_date IS NOT NULL)
+        FROM draft_picks
+        WHERE UPPER(player_name) NOT IN ('VOID', 'FORFEITED')
+        """
+    ).fetchone()
+    assert birth_coverage[0] == 11281
+    assert birth_coverage[1] >= 11278
+
     # MoneyPuck drops accented letters ("Juraj Slafkovsk"); still matched.
     slafkovsky = _draft(con, 1, 2022)
     assert slafkovsky["player_id"] == 8483515
@@ -130,7 +148,9 @@ def test_prediction_artifacts_if_present(con):
     assert "ANOVA-style incremental block tests" in text
     current = pd.read_csv(current_csv)
     prospect = pd.read_csv(prospect_csv)
-    assert len(current) == 690
+    assert len(current) == con.execute(
+        "SELECT COUNT(*) FROM current_season_projections"
+    ).fetchone()[0]
     assert {"projected_ros_points", "projected_final_points", "pi95_low_ros_points"}.issubset(current.columns)
     assert (current["projected_ros_pts_per_team_game"] >= 0).all()
     assert (current["pi80_low_ros_points"] <= current["projected_ros_points"]).all()
