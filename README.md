@@ -70,7 +70,7 @@ Every section opens on a light overview with key numbers, leaders, and explanati
 
 | Section | What it shows |
 | --- | --- |
-| **Overview** | League-wide snapshot, current-season leaders, top draft prospects with **Now** and **Drafted from** context, title favorite, recent updates |
+| **Overview** | Ask-the-data question box, league-wide snapshot, current-season leaders, top draft prospects with **Now** and **Drafted from** context, title favorite |
 | **Current season** | Cutoff-validated rest-of-season player projections, injury/IR status, injury-adjusted points, filters, and player drawers |
 | **Draft prospects** | 2026 draft board, skater and goalie prospect models, expected career scoring, current NHL team vs. amateur origin, NCAA/combine scouting context |
 | **Players** | Searchable career totals, draft pedigree, season-by-season profiles, linemates, scoring arcs, headshots, and historical playoff performance |
@@ -89,7 +89,19 @@ Every section opens on a light overview with key numbers, leaders, and explanati
 - **Player headshots:** profiles fetch NHL.com headshots lazily from `https://assets.nhle.com/mugs/nhl/latest/{player_id}.png` and cache them under `data/raw/headshots/` with a manifest. Later views serve the cached file locally.
 - **Prospect origin vs. current team:** the 2026 draft board, full prospect board, and prospect profiles show both **Drafted from** (amateur club + league) and **Now** (current NHL team and GP if in current-season data; otherwise “not yet in NHL”). Player profiles also show where established players were drafted from.
 - **Playoff predictor:** the Overview tab shows a visual East/West bracket built from the current standings field, with simulated series win probabilities and a projected Stanley Cup Final. Winners advance by highest series win probability; click any team to open its profile. The **Title odds** tab shows the full 32-team table using fractional odds (profit:stake, e.g. `2:1`, `5:1`, `100:1`), with `Lock` for near-certain playoff spots and longshot values for low-probability teams. The **Playoff performers** tab ranks historical playoff producers against regular-season production.
-- **Local and read-only:** binds to `127.0.0.1` by default, opens SQLite in `query_only` mode, and only serves generated artifacts through the preview route.
+- **Ask the data:** the Overview page has a natural-language question box. The LLM proposes read-only SQLite queries, the server executes them with a guarded read-only connection, and the answer is built only from returned rows. Each result shows the SQL and query evidence; if the database cannot support an accurate answer (for example, missing coverage), it returns **Unable to determine** instead of guessing.
+- **Local and read-only:** binds to `127.0.0.1` by default, opens SQLite in `query_only` mode, and only serves generated artifacts through the preview route. The Ask feature is the only part that may contact an external LLM provider; all other browsing is local.
+
+### Ask the data (Overview Q&A)
+
+- **How it works:** the question is sent to an LLM together with the database schema and row counts. The LLM can request up to five read-only SELECT/WITH queries; the server rejects writes, multiple statements, PRAGMAs, file access, and recursive CTEs, enforces a time limit and row cap, then returns query results to the LLM. The final answer is shown with its SQL evidence.
+- **Accuracy guardrails:** the prompt requires all numbers to come from executed query results, requires at least one SQL query before answering, and tells the model to return **unable** when the requested population has incomplete coverage, required columns are missing, or the question is ambiguous. A query that times out or fails is surfaced as an error, not papered over.
+- **Provider configuration:**
+  - **OpenCode CLI fallback (automatic):** if no API settings are present, the app auto-detects an installed OpenCode CLI (`opencode` / `opencode-cli` or the macOS desktop CLI path) and runs each turn with a temporary tool-free JSON-only agent using the CLI’s configured model. Override the binary with `PUCKLAB_OPENCODE_BIN` or the model with `PUCKLAB_LLM_MODEL`.
+  - **OpenAI-compatible API:** set `PUCKLAB_LLM_API_KEY` and `PUCKLAB_LLM_MODEL` (and optionally `PUCKLAB_LLM_BASE_URL`, default `https://api.openai.com/v1`). `OPENAI_API_KEY` / `OPENROUTER_API_KEY` are also detected automatically.
+  - **Explicit controls:** `PUCKLAB_LLM_PROVIDER=auto|openai|opencode|none`, `PUCKLAB_LLM_TIMEOUT` (default 90s). With `none` or no available provider, the API returns an explicit unable response instead of inventing an answer.
+- **Privacy/network note:** the question, schema summary, and query results are sent to the configured LLM provider (or local OpenCode CLI, which forwards to its configured provider). The database is never exposed for direct LLM access.
+- **Example:** *“What percentage of first-round draft picks have birthdays in the first half of the year?”* returns **Unable to determine** because `players.birth_date` only exists for 808 of 1,302 first-round picks; the UI shows the coverage counts and SQL that established the gap.
 
 ---
 
@@ -440,6 +452,7 @@ nhl_tracker/
 ├── team_analysis.py # playoff Monte Carlo, injury/IR context, load-bearing impact + validation
 ├── headshots.py     # lazy cached NHL.com player headshots
 ├── playoffs.py      # historical playoff data, performer careers, series model, title odds
+├── ask.py           # natural-language read-only SQL Q&A with LLM provider adapters
 ├── update.py        # incremental MoneyPuck/NHL/ESPN updater + background UpdateManager
 ├── web.py           # read-only Flask dashboard, JSON API, preview routes
 ├── validation.py    # checks + clean_report.json
@@ -467,4 +480,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-**67 tests pass.** They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, playoff parsing/probability/title-odds/bracket integration, dashboard/team-analysis/playoff API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if local data is absent).
+**78 tests pass.** They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, playoff parsing/probability/title-odds/bracket integration, ask-the-data SQL guardrails and tool-free JSON action loops/provider configuration, dashboard/team-analysis/playoff/ask API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if local data is absent).

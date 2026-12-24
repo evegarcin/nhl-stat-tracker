@@ -214,6 +214,35 @@ def test_file_preview_route_and_security(client):
     assert missing_api.get_json()["error"] == "Not found"
 
 
+def test_ask_endpoints(client, monkeypatch):
+    status = client.get("/api/ask/status")
+    assert status.status_code == 200
+    assert "available" in status.get_json()
+
+    assert client.post("/api/ask", json={"question": "   "}).status_code == 400
+    assert client.post("/api/ask", json={"question": "x" * 501}).status_code == 400
+
+    def _fake_ask(_db_path, question):
+        return {
+            "status": "answered",
+            "answer": f"Answer for: {question}",
+            "reason": None,
+            "queries": [{"sql": "SELECT 1", "columns": ["x"], "rows": [[1]], "row_count": 1, "truncated": False}],
+            "provider": "fake",
+            "provider_label": "Fake LLM",
+            "model": "fake",
+            "elapsed_ms": 12,
+        }
+
+    monkeypatch.setattr("nhl_tracker.web.ask_question", _fake_ask)
+    response = client.post("/api/ask", json={"question": "How many teams?"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["status"] == "answered"
+    assert body["answer"] == "Answer for: How many teams?"
+    assert body["queries"][0]["sql"] == "SELECT 1"
+
+
 def test_serve_cli_parser():
     args = build_parser().parse_args(["serve", "--port", "5055", "--host", "127.0.0.1"])
     assert args.port == 5055

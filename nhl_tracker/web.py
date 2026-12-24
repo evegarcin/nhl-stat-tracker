@@ -18,6 +18,7 @@ import pandas as pd
 from flask import Flask, abort, g, jsonify, render_template, request, send_from_directory
 
 from . import __version__
+from .ask import AskError, ask_question, llm_status
 from .headshots import fetch_headshot
 from .ncaa import _ncaa_name_keys, normalize_school_name
 from .update import UpdateManager
@@ -571,6 +572,33 @@ def create_app(
                 },
             }
         )
+
+    @app.route("/api/ask/status")
+    def ask_status():
+        return jsonify(llm_status())
+
+    @app.route("/api/ask", methods=["POST"])
+    def ask():
+        payload = request.get_json(silent=True) or {}
+        question = str(payload.get("question") or "").strip()
+        try:
+            result = ask_question(app.config["DB_PATH"], question)
+        except AskError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception:
+            LOGGER.exception("Ask request failed")
+            return (
+                jsonify(
+                    {
+                        "status": "unable",
+                        "answer": "Unable to determine.",
+                        "reason": "The analysis request failed unexpectedly.",
+                        "queries": [],
+                    }
+                ),
+                500,
+            )
+        return jsonify(result)
 
     @app.route("/api/current")
     def current():

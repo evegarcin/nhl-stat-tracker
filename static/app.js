@@ -18,6 +18,7 @@
     data: null,
     modelsRendered: false,
     playerSearchSeed: "",
+    ask: { question: "", loading: false, result: null, error: null, provider: null, providerLoaded: false },
   };
 
   const VIEW_META = {
@@ -1001,6 +1002,183 @@
     }
   }, 200);
 
+  // ---------- Overview: ask the data ----------
+  function updateAskProviderBadge() {
+    const el = $("#ask-provider");
+    if (!el) return;
+    const provider = state.ask.provider;
+    if (!provider) {
+      el.textContent = "…";
+      el.title = "Checking LLM provider";
+      return;
+    }
+    if (!provider.available) {
+      el.textContent = "LLM not configured";
+      el.classList.add("unavailable");
+      el.title = provider.detail || "No LLM provider is configured";
+      return;
+    }
+    el.classList.remove("unavailable");
+    el.textContent = provider.model && provider.model !== "default"
+      ? `${provider.label} · ${provider.model}`
+      : provider.label;
+    el.title = `Questions are analyzed with ${provider.label}`;
+  }
+
+  async function refreshAskProvider() {
+    if (state.ask.providerLoaded) {
+      updateAskProviderBadge();
+      return;
+    }
+    try {
+      state.ask.provider = await api("/api/ask/status");
+    } catch (_err) {
+      state.ask.provider = { available: false, label: "Unavailable", detail: "Could not check the LLM provider." };
+    }
+    state.ask.providerLoaded = true;
+    updateAskProviderBadge();
+  }
+
+  function askValueText(value) {
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "number") {
+      return Number.isInteger(value) ? value.toLocaleString() : fmt(value, 3);
+    }
+    return String(value);
+  }
+
+  function renderAskEvidence(queries) {
+    if (!queries.length) return "";
+    const blocks = queries.map((q, idx) => {
+      const columns = q.columns || [];
+      const preview = (q.rows || []).slice(0, 6);
+      const table = columns.length && preview.length ? `
+        <div class="table-wrap">
+          <table class="data compact ask-evidence-table">
+            <thead><tr>${columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+            <tbody>${preview.map((row) => `<tr>${row.map((v) => `<td>${esc(askValueText(v))}</td>`).join("")}</tr>`).join("")}</tbody>
+          </table>
+        </div>` : "";
+      const truncNote = q.truncated ? `<span class="ask-trunc">Result capped at ${fmtInt(q.row_count)} rows.</span>` : "";
+      return `
+        <div class="ask-query-block">
+          <div class="ask-query-head"><span>Query ${idx + 1}</span><span>${fmtInt(q.row_count)} row${Number(q.row_count) === 1 ? "" : "s"} returned ${truncNote}</span></div>
+          <pre class="ask-sql"><code>${esc(q.sql || "")}</code></pre>
+          ${table}
+        </div>`;
+    }).join("");
+    return `
+      <details class="ask-evidence">
+        <summary>SQL &amp; query evidence · ${queries.length} ${queries.length === 1 ? "query" : "queries"}</summary>
+        ${blocks}
+      </details>`;
+  }
+
+  function renderAskResult() {
+    const box = $("#ask-result");
+    const input = $("#ask-input");
+    const button = $("#ask-submit");
+    if (!box) return;
+    if (input) input.disabled = Boolean(state.ask.loading);
+    if (button) {
+      button.disabled = Boolean(state.ask.loading);
+      button.textContent = state.ask.loading ? "Analyzing…" : "Ask";
+    }
+    if (state.ask.loading) {
+      box.hidden = false;
+      box.innerHTML = `<div class="ask-loading"><span class="ask-spinner" aria-hidden="true"></span><span>Analyzing the local database…</span></div>`;
+      return;
+    }
+    if (state.ask.error) {
+      box.hidden = false;
+      box.innerHTML = `
+        <div class="ask-result-card unable">
+          <div class="ask-result-head"><span class="badge amber">Unable to determine</span></div>
+          <p class="ask-answer-text">Unable to determine.</p>
+          <p class="ask-reason">${esc(state.ask.error)}</p>
+        </div>`;
+      return;
+    }
+    const result = state.ask.result;
+    if (!result) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    const answered = result.status === "answered";
+    const queries = result.queries || [];
+    const metaBits = [];
+    if (queries.length) metaBits.push(`${queries.length} SQL ${queries.length === 1 ? "query" : "queries"}`);
+    if (result.provider_label) metaBits.push(result.provider_label);
+    if (result.elapsed_ms != null) metaBits.push(`${(Number(result.elapsed_ms) / 1000).toFixed(1)}s`);
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="ask-result-card ${answered ? "answered" : "unable"}">
+        <div class="ask-result-head">
+          <span class="badge ${answered ? "green" : "amber"}">${answered ? "Answered" : "Unable to determine"}</span>
+          <span class="ask-meta">${esc(metaBits.join(" · "))}</span>
+        </div>
+        <p class="ask-answer-text">${esc(result.answer || "Unable to determine.").replace(/\n/g, "<br>")}</p>
+        ${result.reason ? `<p class="ask-reason">${esc(result.reason)}</p>` : ""}
+        ${renderAskEvidence(queries)}
+      </div>`;
+  }
+
+  async function submitAsk(rawQuestion) {
+    const question = String(rawQuestion || "").trim();
+    if (!question) {
+      toast("Enter a question about the data");
+      return;
+    }
+    if (question.length > 500) {
+      toast("Questions are limited to 500 characters");
+      return;
+    }
+    state.ask.question = question;
+    state.ask.loading = true;
+    state.ask.result = null;
+    state.ask.error = null;
+    renderAskResult();
+    try {
+      const response = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_err) { data = {}; }
+      if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+      state.ask.result = data;
+    } catch (err) {
+      state.ask.error = err && err.message ? err.message : "The question could not be analyzed.";
+    }
+    state.ask.loading = false;
+    renderAskResult();
+  }
+
+  function bindAskCard() {
+    const form = $("#ask-form");
+    if (!form) return;
+    const input = $("#ask-input");
+    if (input) input.value = state.ask.question || "";
+    $$(".ask-example").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state.ask.loading) return;
+        const question = btn.dataset.ask || "";
+        if (input) input.value = question;
+        submitAsk(question);
+      });
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (state.ask.loading || !input) return;
+      submitAsk(input.value);
+    });
+    renderAskResult();
+    updateAskProviderBadge();
+    refreshAskProvider();
+  }
+
   // ---------- Overview ----------
   function renderOverview() {
     const data = state.overview;
@@ -1044,6 +1222,27 @@
         <div class="hero-kicker">${esc(seasonLabel)} season</div>
         <h2>Current projections and the 2026 draft board.</h2>
         <p>Who is producing now, which prospects the model favors, and how the projections were validated. Open any player or prospect for the full record.</p>
+      </div>
+
+      <div class="card ask-card">
+        <div class="ask-head">
+          <div>
+            <div class="card-title">Ask the data</div>
+            <div class="card-sub">Ask a question about the local SQLite database. The assistant queries the data and answers only from the results; if the data can’t support an accurate answer, it will say unable to determine.</div>
+          </div>
+          <span class="ask-provider" id="ask-provider">…</span>
+        </div>
+        <form class="ask-form" id="ask-form">
+          <input id="ask-input" type="text" maxlength="500" autocomplete="off" aria-label="Ask a question about the data" placeholder="e.g. What percentage of first-round picks have birthdays in the first half of the year?">
+          <button class="btn btn-primary" id="ask-submit" type="submit">Ask</button>
+        </form>
+        <div class="ask-examples">
+          <span>Try:</span>
+          <button type="button" class="ask-example" data-ask="What percentage of first-round draft picks have birthdays in the first half of the year?">Birthday split for first-round picks</button>
+          <button type="button" class="ask-example" data-ask="Who has the highest projected rest-of-season points?">Top ROS projections</button>
+          <button type="button" class="ask-example" data-ask="Which teams have the best 5-on-5 xG% in the latest season?">Best 5-on-5 teams</button>
+        </div>
+        <div id="ask-result" class="ask-result" hidden></div>
       </div>
 
       <div class="overview-stats">
@@ -1106,6 +1305,7 @@
         <a class="btn btn-sm" href="#models">Validation details</a>
       </div>
     `;
+    bindAskCard();
   }
 
   // ---------- Current season ----------
