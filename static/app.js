@@ -1226,10 +1226,7 @@
 
       <div class="card ask-card">
         <div class="ask-head">
-          <div>
-            <div class="card-title">Ask the data</div>
-            <div class="card-sub">Ask a question about the local SQLite database. The assistant queries the data and answers only from the results; if the data can’t support an accurate answer, it will say unable to determine.</div>
-          </div>
+          <div class="card-title">Ask the data</div>
           <span class="ask-provider" id="ask-provider">…</span>
         </div>
         <form class="ask-form" id="ask-form">
