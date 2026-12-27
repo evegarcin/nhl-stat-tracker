@@ -16,12 +16,20 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
-from .download import PoliteDownloader, _atomic_write, validate_payload
+from .download import (
+    PoliteDownloader,
+    _atomic_write,
+    _sha256,
+    refresh_current_season_summary,
+    validate_payload,
+)
 from .game_logs import refresh_current_game_log
 from .current_model import CURRENT_SEASON
 from .playoffs import run_playoff_pipeline
@@ -96,24 +104,41 @@ def run_update(
         "started_at_utc": begin,
         "force": bool(force),
         "money_puck_changed": False,
+        "season_files_changed": False,
+        "season_files_changed_list": [],
+        "game_log_changed": False,
         "context_changed": False,
+        "ran_build": False,
         "ran_model": False,
         "ran_team_analysis": False,
         "ran_playoffs": False,
         "messages": [],
     }
+    remote_update: str | None = None
+    work_db: Path | None = None
+    source_files_changed = False
     try:
         downloader = PoliteDownloader(delay=delay, timeout=45.0)
         # 1) Check MoneyPuck update timestamp (small text request).
         update_url = _source_url_for_update_time(raw_manifest)
-        remote_update = None
         if update_url:
             content, _headers = downloader.get(update_url, expect="text")
             validate_payload(content, "text")
             remote_update = content.decode("utf-8-sig", errors="replace").strip()
             known_update = str(raw_manifest.get("source_updated_at") or "").strip()
             if force or not known_update or remote_update != known_update:
-                result["money_puck_changed"] = True
+                raw_manifest["source_updated_at"] = remote_update
+                raw_manifest, season_changed, changed_seasons = (
+                    refresh_current_season_summary(
+                        raw_dir,
+                        CURRENT_SEASON,
+                        manifest=raw_manifest,
+                        delay=delay,
+                        timeout=120.0,
+                    )
+                )
+                result["season_files_changed"] = bool(season_changed)
+                result["season_files_changed_list"] = changed_seasons
                 game_manifest, changed = refresh_current_game_log(
                     game_log_dir,
                     CURRENT_SEASON,
@@ -122,17 +147,39 @@ def run_update(
                 result["game_log_changed"] = bool(changed)
                 result["game_log_checked_at_utc"] = _utc_now()
                 _write_json(game_log_dir / "manifest.json", game_manifest)
-                if changed or force:
-                    result["money_puck_changed"] = bool(changed) or force
-                _atomic_write(raw_dir / "update_date.txt", (remote_update + "\n").encode("utf-8"))
-                raw_manifest["source_updated_at"] = remote_update
-                raw_manifest["last_checked_at_utc"] = _utc_now()
-                _write_json(raw_manifest_path, raw_manifest)
-                result["messages"].append(
-                    "Refreshed current-season MoneyPuck game log."
-                    if force and remote_update == known_update
-                    else "MoneyPuck update timestamp changed; refreshed current-season game log."
+                result["money_puck_changed"] = bool(
+                    force or season_changed or changed
                 )
+                update_bytes = (remote_update + "\n").encode("utf-8")
+                _atomic_write(raw_dir / "update_date.txt", update_bytes)
+                now = _utc_now()
+                for entry in raw_manifest.get("files", []):
+                    if entry.get("logical_name") == "update_date.txt":
+                        entry["bytes"] = len(update_bytes)
+                        entry["sha256"] = _sha256(update_bytes)
+                        entry["downloaded_at_utc"] = now
+                        entry["checked_at_utc"] = now
+                        break
+                raw_manifest["source_updated_at"] = remote_update
+                raw_manifest["last_checked_at_utc"] = now
+                _write_json(raw_manifest_path, raw_manifest)
+                if season_changed:
+                    result["messages"].append(
+                        "Refreshed current-season MoneyPuck summary files ("
+                        + ", ".join(changed_seasons)
+                        + ")."
+                    )
+                if changed:
+                    result["messages"].append(
+                        "Refreshed current-season MoneyPuck game log."
+                    )
+                if not season_changed and not changed:
+                    result["messages"].append(
+                        "MoneyPuck timestamp changed but cached current-season files are unchanged."
+                        if not force
+                        else "Forced check: cached current-season MoneyPuck files unchanged."
+                    )
+                source_files_changed = bool(season_changed or changed)
             else:
                 result["messages"].append("MoneyPuck update timestamp unchanged.")
         else:
@@ -158,14 +205,50 @@ def run_update(
         else:
             result["messages"].append("Context refresh skipped.")
 
+        should_build = bool(result["season_files_changed"])
         should_model = bool(force or result["money_puck_changed"])
-        should_team = bool(should_model or result["context_changed"] or force)
+        should_team = bool(should_build or should_model or result["context_changed"] or force)
+        target_db = db_path
+        if should_build:
+            # Build + refit in a side database, then atomically swap it into
+            # place at the end so the dashboard never sees missing tables.
+            work_db = db_path.with_name(db_path.name + ".updating.tmp")
+            for path in (work_db, Path(str(work_db) + "-wal"), Path(str(work_db) + "-shm")):
+                if path.exists():
+                    path.unlink()
+            target_db = work_db
+        elif source_files_changed and remote_update:
+            _metadata_update(
+                target_db,
+                {
+                    "source_updated_at": remote_update,
+                    "downloaded_at_utc": raw_manifest.get("downloaded_at_utc") or "",
+                },
+            )
+        if should_build:
+            from .cli import run_build
+
+            LOGGER.info(
+                "Rebuilding base database after MoneyPuck current-season summary update"
+            )
+            run_build(
+                SimpleNamespace(
+                    data_dir=str(data_dir),
+                    db=str(target_db),
+                    refresh=False,
+                    delay=delay,
+                    nhl_delay=delay,
+                    nhl_bios_delay=0.3,
+                    report=None,
+                )
+            )
+            result["ran_build"] = True
         if should_model:
             from .model_report import run_prediction_pipeline
 
             LOGGER.info("Running prediction pipeline after MoneyPuck update")
             model_summary = run_prediction_pipeline(
-                db_path,
+                target_db,
                 data_dir,
                 refresh_game_logs=False,
                 delay=delay,
@@ -178,7 +261,7 @@ def run_update(
         if should_team:
             LOGGER.info("Running team analysis pipeline")
             result["team_summary"] = run_team_analysis_pipeline(
-                db_path,
+                target_db,
                 data_dir,
                 refresh_context=False,
                 delay=delay,
@@ -187,7 +270,7 @@ def run_update(
             LOGGER.info("Running playoff predictor pipeline")
             try:
                 result["playoff_summary"] = run_playoff_pipeline(
-                    db_path,
+                    target_db,
                     data_dir,
                     refresh_playoffs=False,
                     delay=delay,
@@ -197,19 +280,27 @@ def run_update(
                 LOGGER.warning("Playoff predictor refresh failed: %s", exc)
                 result["messages"].append(f"Playoff predictor refresh failed: {exc}")
 
-        result["status"] = "updated" if (should_model or should_team) else "unchanged"
-        result["finished_at_utc"] = _utc_now()
-        _metadata_update(
-            db_path,
-            {
-                "last_update_check_utc": result["finished_at_utc"],
-                "last_update_status": result["status"],
-                "last_update_message": "; ".join(result["messages"]),
-                "last_update_run_utc": result["finished_at_utc"]
-                if (should_model or should_team)
-                else "",
-            },
+        result["status"] = (
+            "updated" if (should_build or should_model or should_team) else "unchanged"
         )
+        result["finished_at_utc"] = _utc_now()
+        metadata_updates = {
+            "last_update_check_utc": result["finished_at_utc"],
+            "last_data_pulled_utc": result["finished_at_utc"],
+            "last_update_status": result["status"],
+            "last_update_message": "; ".join(result["messages"]),
+            "last_update_run_utc": result["finished_at_utc"]
+            if (should_build or should_model or should_team)
+            else "",
+        }
+        if remote_update:
+            metadata_updates["source_updated_at"] = remote_update
+        if raw_manifest.get("downloaded_at_utc"):
+            metadata_updates["downloaded_at_utc"] = raw_manifest["downloaded_at_utc"]
+        _metadata_update(target_db, metadata_updates)
+        if work_db is not None:
+            os.replace(work_db, db_path)
+            result["database_swapped"] = True
         return result
     except Exception as exc:  # record and re-raise so callers can display the error
         message = f"{type(exc).__name__}: {exc}"
@@ -217,6 +308,11 @@ def run_update(
         result["status"] = "error"
         result["error"] = message
         result["finished_at_utc"] = _utc_now()
+        if work_db is not None:
+            try:
+                work_db.unlink(missing_ok=True)
+            except OSError:
+                pass
         try:
             _metadata_update(
                 db_path,

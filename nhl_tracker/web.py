@@ -334,6 +334,9 @@ def _meta_bundle(db: sqlite3.Connection, root: Path) -> dict:
             "playoff_built_at": meta.get("playoff_built_at_utc"),
             "last_update_check": meta.get("last_update_check_utc"),
             "last_update_status": meta.get("last_update_status"),
+            "last_pulled": meta.get("last_data_pulled_utc")
+            or meta.get("last_update_check_utc")
+            or meta.get("downloaded_at_utc"),
         },
         "current": {
             "season": int(current_summary["season"]) if current_summary.get("season") else None,
@@ -1391,6 +1394,7 @@ def create_app(
         status = updater.status()
         meta = _metadata(db())
         status["last_check_utc"] = meta.get("last_update_check_utc")
+        status["last_data_pulled_utc"] = meta.get("last_data_pulled_utc")
         status["last_status"] = meta.get("last_update_status")
         status["last_message"] = meta.get("last_update_message")
         status["last_run_utc"] = meta.get("last_update_run_utc")

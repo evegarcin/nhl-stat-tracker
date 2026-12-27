@@ -173,6 +173,24 @@
     return String(value).slice(0, 10);
   }
 
+  function fmtLocalDateTime(value) {
+    if (!value) return "—";
+    const text = String(value).trim();
+    const match = text.match(/^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.\d+)?([+-]\d\d:?\d\d|Z)?$/);
+    let date;
+    if (match) {
+      let zone = match[3] || "";
+      if (zone && /^[+-]\d{4}$/.test(zone)) zone = `${zone.slice(0, 3)}:${zone.slice(3)}`;
+      date = new Date(`${match[1]}T${match[2]}${zone}`);
+    } else {
+      date = new Date(text);
+    }
+    if (Number.isNaN(date.getTime())) return text.replace(/\.\d+/, "").slice(0, 16);
+    return date.toLocaleString(undefined, {
+      year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    });
+  }
+
   function heightText(inches) {
     if (!isNum(inches)) return "—";
     const n = Math.round(Number(inches));
@@ -1217,6 +1235,13 @@
 
     const seasonLabel = meta.latest_season ? meta.latest_season.season_label : "";
     const builtDate = fmtShortDate(meta.model && meta.model.built_at);
+    const updateMeta = meta.update || {};
+    const sourceMeta = meta.source || {};
+    const lastPulled = sourceMeta.last_pulled || updateMeta.last_check || sourceMeta.downloaded_at;
+    const sourceUpdated = sourceMeta.updated_at;
+    const liveCutoff = meta.model && meta.model.current && meta.model.current.live_cutoff_date
+      ? String(meta.model.current.live_cutoff_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3")
+      : "";
 
     $("#overview-root").innerHTML = `
       <div class="hero">
@@ -1266,7 +1291,7 @@
           <div class="card-head bordered">
             <div>
               <div class="card-title">Top rest-of-season projections</div>
-              <div class="card-sub">Projected points from today to the end of the season</div>
+              <div class="card-sub">Ranked by projected points from today to season end; Final pts includes points already scored</div>
             </div>
             <a class="btn btn-sm" href="#current">View all</a>
           </div>
@@ -1294,6 +1319,7 @@
         <div class="overview-check-copy">
           <div class="card-title">Model check</div>
           <p>Current-season and prospect models use grouped out-of-time validation. NCAA and combine data were tested and kept as scouting context, not added to the final rankings.</p>
+          <p class="model-check-data"><strong>Data last pulled:</strong> ${esc(fmtLocalDateTime(lastPulled))}${sourceUpdated ? ` · <strong>MoneyPuck updated:</strong> ${esc(fmtLocalDateTime(sourceUpdated))}` : ""}${liveCutoff ? ` · <strong>Games through:</strong> ${esc(liveCutoff)}` : ""}</p>
         </div>
         <div class="check-metrics">
           <div><span>Current holdout R²</span><strong>${fmt(currentModel.rate_r2, 3)}</strong></div>
@@ -1327,7 +1353,7 @@
           <div class="card-head bordered">
             <div>
               <div class="card-title">Top rest-of-season projections</div>
-              <div class="card-sub">Projected points from today to the end of the season</div>
+              <div class="card-sub">Ranked by projected points from today to season end; Final pts includes points already scored</div>
             </div>
             <button class="btn btn-sm" id="current-open-table" type="button">Open full table</button>
           </div>

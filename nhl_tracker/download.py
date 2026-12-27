@@ -332,6 +332,99 @@ def _read_manifest(path: Path) -> dict | None:
         return None
 
 
+def refresh_current_season_summary(
+    raw_dir: Path,
+    season: int,
+    *,
+    manifest: dict | None = None,
+    delay: float = 1.0,
+    timeout: float = 120.0,
+    max_retries: int = 4,
+    session: requests.Session | None = None,
+    sleep=time.sleep,
+) -> tuple[dict, bool, list[str]]:
+    """Re-download the current season's four MoneyPuck summary CSVs.
+
+    Historical bundles are left untouched. Each file is validated against its
+    manifest columns and written only when its SHA-256 changes. Returns
+    ``(manifest, changed, changed_logical_names)``.
+    """
+    raw_dir = Path(raw_dir)
+    manifest_path = raw_dir / "manifest.json"
+    if manifest is None:
+        manifest = _read_manifest(manifest_path) or {}
+    season = int(season)
+    files = list(manifest.get("files", []))
+    season_names = {
+        "skaters": f"seasons/{season}/skaters.csv",
+        "goalies": f"seasons/{season}/goalies.csv",
+        "lines": f"seasons/{season}/lines.csv",
+        "teams": f"seasons/{season}/teams.csv",
+    }
+    targets = [
+        entry
+        for entry in files
+        if (
+            entry.get("role") == "season_file"
+            and entry.get("logical_name") in season_names.values()
+        )
+        or entry.get("logical_name") == "bios.csv"
+    ]
+    if not targets:
+        raise DownloadError(
+            f"No cached MoneyPuck season summary files for {season}; run `python -m nhl_tracker build` first"
+        )
+    downloader = PoliteDownloader(
+        delay=delay,
+        timeout=timeout,
+        max_retries=max_retries,
+        session=session,
+        sleep=sleep,
+    )
+    updated_by_name: dict[str, dict] = {}
+    changed_names: list[str] = []
+    now = _utc_now()
+    for entry in targets:
+        logical_name = entry.get("logical_name")
+        kind = entry.get("kind")
+        url = entry.get("url")
+        if not url:
+            raise DownloadError(f"Missing download URL for raw file {logical_name}")
+        required = tuple(entry.get("required_columns") or ())
+        content, headers = downloader.get(url, expect="csv", required_columns=required)
+        new_sha = _sha256(content)
+        changed = new_sha != entry.get("sha256")
+        if changed:
+            _atomic_write(raw_dir / entry["raw_path"], content)
+            changed_names.append(logical_name)
+            LOGGER.info(
+                "Refreshed MoneyPuck %s (%s)", logical_name, kind or "season file"
+            )
+        updated = {
+            **entry,
+            "bytes": len(content),
+            "sha256": new_sha,
+            "content_type": headers.get("content_type") or headers.get("Content-Type"),
+            "last_modified": headers.get("last_modified") or headers.get("Last-Modified"),
+            "downloaded_at_utc": now if changed else entry.get("downloaded_at_utc"),
+            "checked_at_utc": now,
+        }
+        updated_by_name[logical_name] = updated
+
+    new_manifest = {
+        **manifest,
+        "files": [updated_by_name.get(entry.get("logical_name"), entry) for entry in files],
+        "last_summary_check_utc": now,
+    }
+    if changed_names:
+        new_manifest["downloaded_at_utc"] = now
+        new_manifest["last_summary_refresh_utc"] = now
+    _atomic_write(
+        manifest_path, (json.dumps(new_manifest, indent=2) + "\n").encode("utf-8")
+    )
+    return new_manifest, bool(changed_names), changed_names
+
+
 def download_all(
     raw_dir: Path,
     *,

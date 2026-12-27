@@ -90,6 +90,7 @@ Every section opens on a light overview with key numbers, leaders, and explanati
 - **Prospect origin vs. current team:** the 2026 draft board, full prospect board, and prospect profiles show both **Drafted from** (amateur club + league) and **Now** (current NHL team and GP if in current-season data; otherwise “not yet in NHL”). Player profiles also show where established players were drafted from.
 - **Playoff predictor:** the Overview tab shows a visual East/West bracket built from the current standings field, with simulated series win probabilities and a projected Stanley Cup Final. Winners advance by highest series win probability; click any team to open its profile. The **Title odds** tab shows the full 32-team table using fractional odds (profit:stake, e.g. `2:1`, `5:1`, `100:1`), with `Lock` for near-certain playoff spots and longshot values for low-probability teams. The **Playoff performers** tab ranks historical playoff producers against regular-season production.
 - **Ask the data:** the Overview page has a natural-language question box. The LLM proposes read-only SQLite queries, the server executes them with a guarded read-only connection, and the answer is built only from returned rows. Each result shows the SQL and query evidence; if the database cannot support an accurate answer (for example, missing coverage), it returns **Unable to determine** instead of guessing.
+- **Data freshness in Model check:** the Overview **Model check** block shows when data was last pulled, the MoneyPuck source timestamp, and the games-through date used by the current projections.
 - **Local and read-only:** binds to `127.0.0.1` by default, opens SQLite in `query_only` mode, and only serves generated artifacts through the preview route. The Ask feature is the only part that may contact an external LLM provider; all other browsing is local.
 
 ### Ask the data (Overview Q&A)
@@ -110,11 +111,11 @@ Every section opens on a light overview with key numbers, leaders, and explanati
 Run the dashboard with auto-update enabled (default) or trigger **Update data** in the top bar.
 
 - **Incremental check:** one small MoneyPuck `update_date.txt` request, plus NHL standings and ESPN injuries.
-- **If MoneyPuck's timestamp changed:** only the current-season player game-log ZIP is refreshed; the model pipeline recomputes with the latest game date, then team analysis and the playoff pipeline refresh.
+- **If MoneyPuck's timestamp changed:** the current-season `skaters.csv`, `goalies.csv`, `lines.csv`, `teams.csv`, and `bios.csv` are validated and refreshed when their hashes change, and the current-season game-log ZIP is refreshed. Changed base files trigger an atomic rebuild of the SQLite base tables in a side database file, then the prediction, team-analysis, and playoff pipelines rerun and the finished database is swapped into place, so the dashboard never sees missing tables during a rebuild.
 - **If only standings/injuries changed:** only team analysis and playoff/title odds are rebuilt.
-- **If nothing changed:** no model refit runs.
-- **Background cadence:** every 15 minutes by default (`--refresh-minutes` to change). The UI polls local metadata and refreshes when a new build is available.
-- **Manual one-shot:** `python -m nhl_tracker update` updates only if needed; `--force` refreshes the current game log and refits regardless of timestamp. Full `model` runs remain cached/offline by default.
+- **If nothing changed:** no model refit runs; the Model check timestamp still advances to show the latest pull/check.
+- **Background cadence:** every 15 minutes by default (`--refresh-minutes` to change), and `python app.py` starts it automatically unless `--no-auto-update` is passed. The UI polls local metadata and refreshes when a new build is available.
+- **Manual one-shot:** `python -m nhl_tracker update` updates only if needed; `--force` refreshes the current-season summary/bios files and game log, rebuilds/refits as needed regardless of timestamp. Full `model` runs remain cached/offline by default.
 
 ---
 
@@ -130,14 +131,14 @@ Run the dashboard with auto-update enabled (default) or trigger **Update data** 
 
 - Official NHL draft picks for **1979–2026** (48 draft classes, 11,291 picks), cached under `data/raw/nhl_draft/`.
 - Picks are matched to MoneyPuck player IDs using name normalization (including dropped accents), position, draft age, country, and size, with the NHL player endpoint used as the authority for missing-bio and ambiguous cases.
-- **Historical birth dates:** NHL Stats API skater/goalie bios are cached season-by-season for 1967-68 → 2026-27 (120 season/group files, 7,552 unique players, 5,627 with draft details) under `data/raw/nhl_bios/` and matched to picks on exact `(draft_year, overall_pick)`. Picks who never appeared in an NHL game are resolved through NHL.com's player search index plus player landing pages, where `draftDetails` must match the exact pick before a birth date is attached. Cached landing lookups live under `data/raw/nhl_players/` (6,596 files).
+- **Historical birth dates:** NHL Stats API skater/goalie bios are cached season-by-season for 1967-68 → 2026-27 (120 season/group files, 7,552 unique players, 5,627 with draft details) under `data/raw/nhl_bios/` and matched to picks on exact `(draft_year, overall_pick)`. Picks who never appeared in an NHL game are resolved through NHL.com's player search index plus player landing pages, where `draftDetails` must match the exact pick before a birth date is attached. Cached landing lookups live under `data/raw/nhl_players/` (6,597 files).
 - **Draft birth-date coverage:** `draft_picks` gains `nhl_player_id`, `birth_date`, `birth_year`, and `birth_date_source` (`linked_player_bio` 2,721, `nhl_stats_bios` 2,124, `nhl_search_landing` 6,433). Coverage is **11,278 of 11,281 draftable picks (99.97%)** and **1,301 of 1,301 first-round picks (100%)**; 10 `Void`/`Forfeited` placeholder rows are not players. The three remaining picks (John Bader 1980, Marco Kallas 1982, Nikita Susuyev 2023) have no birth date in NHL.com's stats bios or search/landing data.
 - Official NHL player landing JSON is also fetched for targeted MoneyPuck players missing bios and ambiguous draft names; it fills every MoneyPuck birth date and gives an authoritative drafted/undrafted answer for hard cases.
 - **2,721 MoneyPuck players** are linked to a draft pick (`name_exact`: 2,622; `nhl_api_player`: 87; `name_variant`: 9; `name_spelling`: 3); 52 enriched players were verified undrafted. Unlinked players are treated as undrafted.
 
 ### Analysis and reports
 
-- **`player_season_analysis`**: 17,103 skater-seasons with age, draft pedigree, points/60, power-play usage/share, shooting/finishing, on-ice xG context, 5-on-5 teammate quality, prior-season changes, and rookie flags.
+- **`player_season_analysis`**: 17,105 skater-seasons with age, draft pedigree, points/60, power-play usage/share, shooting/finishing, on-ice xG context, 5-on-5 teammate quality, prior-season changes, and rookie flags.
 - **`reports/breakout_rookie_report.md`**: breakout seasons in the latest complete season, what moved with those jumps, draft-tier comparisons, top rookie seasons, and rookie outcomes by draft tier.
 - **Validation checks** cover draft key uniqueness, one pick per player, analysis-table grain, draft consistency, teammate coverage, and source integrity; results are written to `data/clean_report.json`.
 
@@ -191,35 +192,35 @@ The full diagnostics are in `reports/prediction_report.md`; key points:
 
 ---
 
-## Snapshot from the latest build (2026-12-24)
+## Snapshot from the latest build (2026-12-27)
 
 | Output | Rows / size |
 | --- | ---: |
 | `seasons` | 19 seasons (2008-09 → 2026-27) |
-| `players` (bios) | 3,459 |
-| `skater_seasons` | 85,515 (17,103 player-seasons × 5 situations) |
-| `goalie_seasons` | 8,930 |
+| `players` (bios) | 3,460 |
+| `skater_seasons` | 85,525 (17,105 player-seasons × 5 situations) |
+| `goalie_seasons` | 8,935 |
 | `team_seasons` | 2,930 |
-| `line_seasons` | 160,041 5-on-5 forward lines / defence pairings |
-| `line_members` | 458,569 decoded player-line links |
+| `line_seasons` | 160,085 5-on-5 forward lines / defence pairings |
+| `line_members` | 458,687 decoded player-line links |
 | `draft_picks` | 11,291 picks (2,721 linked to MoneyPuck; 11,278 of 11,281 real picks have birth dates) |
-| `nhl_player_details` | 6,596 NHL.com landing lookups (targeted MoneyPuck + draft candidates) |
-| `player_season_analysis` | 17,103 |
-| `current_season_projections` (model output) | 694 players with ≥ 10 GP at the Dec 22, 2026 cutoff |
+| `nhl_player_details` | 6,597 NHL.com landing lookups (targeted MoneyPuck + draft candidates) |
+| `player_season_analysis` | 17,105 |
+| `current_season_projections` (model output) | 695 players with ≥ 10 GP at the Dec 26, 2026 cutoff |
 | `draft_prospect_projections` (model output) | 223 projectable 2026 picks (191 skaters + 32 goalies), incl. NCAA/combine context |
 | `ncaa_skater_seasons` (research input) | 29,736 NCAA D-I skater-seasons (2005-06 → 2025-26) |
 | `combine_top10_results` (research input) | 1,428 combine top-10 rows (2008–2018 + 2026) |
 | `team_playoff_odds` (team output) | 32 teams with injury-adjusted and healthy playoff odds + projections |
-| `team_player_impact` (load-bearing output) | 694 projected players with xG swing, with/without odds, and labels |
-| `team_injuries` (injury/IR context) | 114 listed injuries (83 IR) at the latest refresh |
+| `team_player_impact` (load-bearing output) | 695 projected players with xG swing, with/without odds, and labels |
+| `team_injuries` (injury/IR context) | 119 listed injuries (87 IR) at the latest refresh |
 | `playoff_series` (history) | 158 playoff series across 2016–2025 |
 | `playoff_player_career` (history) | 1,196 career playoff profiles |
 | `playoff_title_odds` (prediction) | 32 teams with continuously updated title/finals/conference odds |
 | `playoff_projected_bracket` (prediction) | 15 projected series (East/West + Stanley Cup Final) |
-| `data/nhl.db` | ~201 MB |
-| `data/raw/` | ~280 MB (game logs ~123 MB, NHL player landings ~53 MB, bios ~31 MB, NCAA ~18 MB) |
+| `data/nhl.db` | ~210 MB |
+| `data/raw/` | ~281 MB (game logs ~123 MB, NHL player landings ~53 MB, bios ~31 MB, NCAA ~18 MB) |
 
-MoneyPuck's data timestamp at this snapshot was **2026-12-24**. `2008-09` through `2025-26` are treated as complete; `2026-27` is **in progress** and is excluded from the breakout report's full-season leaderboards. The current-season model uses the in-progress 2026-27 snapshot through games of Dec 22, 2026 (600 games). Current title favorite: **CAR** (~31.8% title, ~42.4% finals).
+MoneyPuck's data timestamp at this snapshot was **2026-12-27 16:21 ET**; the model was rebuilt at **2026-12-27 19:44 ET**. `2008-09` through `2025-26` are treated as complete; `2026-27` is **in progress** and is excluded from the breakout report's full-season leaderboards. The current-season model uses the in-progress 2026-27 snapshot through games of Dec 26, 2026 (611 games). Current title favorite: **CAR** (~31.6% title, ~42.2% finals).
 
 **Not included:** game-by-game goalie/team logs, play-by-play/shot data, or goalie wins/shutouts. Skater game logs for 2021-22 → 2026-27 are cached and used by the prediction model.
 
@@ -483,4 +484,4 @@ tests/               # offline unit tests + synthetic DB tests + snapshot integr
 python -m pytest -q
 ```
 
-**82 tests pass.** They cover download-plan discovery, MoneyPuck cleaning edge cases, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), draft-pick birth-date enrichment sources/coverage/search filtering/verified landing matching, teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, playoff parsing/probability/title-odds/bracket integration, ask-the-data SQL guardrails and tool-free JSON action loops/provider configuration, dashboard/team-analysis/playoff/ask API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if local data is absent).
+**84 tests pass.** They cover download-plan discovery, MoneyPuck cleaning edge cases, incremental updater current-season summary/bios refresh and atomic rebuild orchestration, draft name normalization/matching (namesakes, dropped accents, position changes, NHL-detail overrides), draft-pick birth-date enrichment sources/coverage/search filtering/verified landing matching, teammate-quality weighting, every SQL view against a synthetic database, game-log cutoff aggregation, model-helper functions, synthetic current-model fitting/diagnostics, prospect-model checks, NCAA school/name matching and feature construction, combine table/PDF parsing and feature scoring, playoff qualification/simulation, injury classification/name matching, historical load-bearing validation metadata, lazy headshot caching/image validation, playoff parsing/probability/title-odds/bracket integration, ask-the-data SQL guardrails and tool-free JSON action loops/provider configuration, dashboard/team-analysis/playoff/ask API routes, preview security, CLI parsing, and integration checks against the locally built snapshot and prediction artifacts (skipped automatically if local data is absent).
