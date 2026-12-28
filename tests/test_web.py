@@ -150,6 +150,8 @@ def test_team_analysis_endpoints(client):
     assert predictor["recent_champions"]
     assert len(predictor["bracket"]) == 15
     assert {r["round"] for r in predictor["bracket"]} == {1, 2, 3, 4}
+    assert "movement" in predictor
+    assert predictor["summary"]["movement"]["current_snapshot_utc"]
 
     performers = client.get("/api/playoff-performers?type=skater&page_size=5").get_json()
     assert performers["total"] > 0

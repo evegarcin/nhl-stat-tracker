@@ -8,9 +8,14 @@ import pytest
 
 from nhl_tracker.playoffs import (
     _series_probability,
+    build_playoff_snapshot,
+    compute_playoff_movement,
+    load_playoff_history,
     parse_bracket_payload,
     parse_team_playoff_stats_payload,
+    save_playoff_history,
     season_id,
+    select_movement_baseline,
 )
 
 DB_PATH = Path("data/nhl.db")
@@ -92,6 +97,111 @@ def test_team_playoff_stats_parsing():
     assert frame.loc[0, "player_type"] == "skater"
     assert frame.loc[1, "player_type"] == "goalie"
     assert frame.loc[1, "save_pct"] == 0.92
+
+
+def _movement_fixtures():
+    prev_odds = pd.DataFrame(
+        [
+            {"team": "CAR", "playoff_odds": 1.0, "conference_odds": 0.40, "finals_odds": 0.40, "title_odds": 0.30, "points": 50, "power_rank": 1},
+            {"team": "EDM", "playoff_odds": 0.95, "conference_odds": 0.35, "finals_odds": 0.35, "title_odds": 0.22, "points": 48, "power_rank": 2},
+            {"team": "STL", "playoff_odds": 0.60, "conference_odds": 0.05, "finals_odds": 0.05, "title_odds": 0.01, "points": 42, "power_rank": 17},
+            {"team": "UTA", "playoff_odds": 0.12, "conference_odds": 0.01, "finals_odds": 0.01, "title_odds": 0.005, "points": 36, "power_rank": 24},
+        ]
+    )
+    cur_odds = prev_odds.copy()
+    cur_odds.loc[cur_odds["team"] == "STL", "playoff_odds"] = 0.10
+    cur_odds.loc[cur_odds["team"] == "UTA", ["playoff_odds", "conference_odds", "finals_odds"]] = [0.72, 0.03, 0.03]
+    cur_odds.loc[cur_odds["team"] == "CAR", ["conference_odds", "finals_odds", "title_odds"]] = [0.44, 0.44, 0.34]
+    cur_odds.loc[cur_odds["team"] == "EDM", "playoff_odds"] = 0.92
+    prev_bracket = pd.DataFrame(
+        [
+            {
+                "season": 2026, "round": 1, "round_label": "1st Round", "conference": "W", "slot": 1,
+                "team_a": "EDM", "team_b": "STL", "team_a_name": "Edmonton Oilers", "team_b_name": "St. Louis Blues",
+                "team_a_seed": "1P", "team_b_seed": "WC2", "team_a_prob": 0.7, "team_b_prob": 0.3,
+                "winner": "EDM", "winner_prob": 0.7,
+            },
+            {
+                "season": 2026, "round": 1, "round_label": "1st Round", "conference": "E", "slot": 1,
+                "team_a": "CAR", "team_b": "BUF", "team_a_name": "Carolina Hurricanes", "team_b_name": "Buffalo Sabres",
+                "team_a_seed": "1M", "team_b_seed": "WC2", "team_a_prob": 0.72, "team_b_prob": 0.28,
+                "winner": "CAR", "winner_prob": 0.72,
+            },
+            {
+                "season": 2026, "round": 4, "round_label": "Stanley Cup Final", "conference": "Final", "slot": 1,
+                "team_a": "CAR", "team_b": "EDM", "team_a_name": "Carolina Hurricanes", "team_b_name": "Edmonton Oilers",
+                "team_a_seed": "1M", "team_b_seed": "1P", "team_a_prob": 0.55, "team_b_prob": 0.45,
+                "winner": "CAR", "winner_prob": 0.55,
+            },
+        ]
+    )
+    cur_bracket = prev_bracket.copy()
+    cur_bracket.loc[0, "team_b"] = "UTA"
+    cur_bracket.loc[0, "team_b_name"] = "Utah Hockey Club"
+    cur_bracket.loc[1, "winner"] = "BUF"
+    cur_bracket.loc[1, "winner_prob"] = 0.51
+    prev = build_playoff_snapshot(
+        prev_odds, prev_bracket, snapshot_utc="2026-12-26T12:00:00+00:00", season=2026, as_of_date="20261226"
+    )
+    cur = build_playoff_snapshot(
+        cur_odds, cur_bracket, snapshot_utc="2026-12-27T12:00:00+00:00", season=2026, as_of_date="20261227"
+    )
+    return prev, cur
+
+
+def test_playoff_movement_identifies_field_bracket_and_odds_changes():
+    prev, cur = _movement_fixtures()
+    movement = compute_playoff_movement(prev, cur)
+    assert movement["has_previous"] is True
+    assert movement["notable"] is True
+    assert [item["team"] for item in movement["field_in"]] == ["UTA"]
+    assert [item["team"] for item in movement["field_out"]] == ["STL"]
+    types = {change["type"] for change in movement["series_changes"]}
+    assert types == {"matchup", "winner"}
+    assert movement["playoff_movers"][0]["team"] in {"UTA", "STL"}
+    assert any(
+        item["team"] == "CAR" and item["field"] in {"finals_odds", "title_odds"}
+        for item in movement["advancement_movers"]
+    )
+    assert movement["previous_as_of_date"] == "20261226"
+    assert movement["current_as_of_date"] == "20261227"
+
+
+def test_playoff_movement_baseline_and_history_round_trip(tmp_path):
+    prev, cur = _movement_fixtures()
+    baseline = compute_playoff_movement(None, prev)
+    assert baseline["has_previous"] is False
+    assert baseline["notable"] is False
+    unchanged = compute_playoff_movement(prev, prev)
+    assert unchanged["notable"] is False
+    path = tmp_path / "movement_history.json"
+    save_playoff_history(path, [prev, cur])
+    loaded = load_playoff_history(path)
+    assert len(loaded) == 2
+    assert loaded[-1]["snapshot_utc"] == cur["snapshot_utc"]
+
+
+def test_week_movement_selects_snapshot_closest_to_seven_days_ago():
+    history = [
+        {"snapshot_utc": "2026-12-17T12:00:00+00:00", "label": "10d"},
+        {"snapshot_utc": "2026-12-19T12:00:00+00:00", "label": "8d"},
+        {"snapshot_utc": "2026-12-25T12:00:00+00:00", "label": "2d"},
+        {"snapshot_utc": "2026-12-26T12:00:00+00:00", "label": "1d"},
+    ]
+    baseline, meta = select_movement_baseline(
+        history, "2026-12-27T12:00:00+00:00", window_days=7
+    )
+    assert baseline["label"] == "8d"
+    assert meta["window_days"] == 7
+    assert meta["window_complete"] is True
+    assert meta["baseline_age_days"] == pytest.approx(8.0)
+
+    recent_only = history[2:]
+    baseline_recent, meta_recent = select_movement_baseline(
+        recent_only, "2026-12-27T12:00:00+00:00", window_days=7
+    )
+    assert baseline_recent["label"] == "2d"
+    assert meta_recent["window_complete"] is False
 
 
 def test_series_probability_is_sane_and_symmetric():

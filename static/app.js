@@ -3577,6 +3577,87 @@
     return `<div class="bracket">${conferenceHtml("E")}${conferenceHtml("W")}${finalHtml}</div>`;
   }
 
+  function renderPlayoffMovementCard(movement) {
+    if (!movement || typeof movement !== "object" || Object.keys(movement).length === 0) return "";
+    const hasPrev = Boolean(movement.has_previous);
+    const notable = Boolean(movement.notable);
+    const previousUtc = movement.previous_snapshot_utc;
+    const currentUtc = movement.current_snapshot_utc;
+    const windowDays = isNum(movement.window_days) ? Number(movement.window_days) : 7;
+    const windowComplete = Boolean(movement.window_complete);
+    const windowLabel = windowComplete ? `Last ${windowDays} days` : "Available history";
+    const prettyAsOf = (value) => String(value || "").replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+    const asOfNote = hasPrev && movement.previous_as_of_date && movement.current_as_of_date && movement.previous_as_of_date !== movement.current_as_of_date
+      ? ` · games through ${esc(prettyAsOf(movement.previous_as_of_date))} → ${esc(prettyAsOf(movement.current_as_of_date))}`
+      : "";
+    const sub = hasPrev
+      ? `${windowLabel} · compared with ${esc(fmtLocalDateTime(previousUtc))}${asOfNote}`
+      : `Baseline captured ${esc(fmtLocalDateTime(currentUtc))}`;
+    let body = "";
+    if (!hasPrev) {
+      body = `<div class="playoff-movement-empty"><span class="badge outline">Baseline saved</span><span>Bracket and odds changes will appear here after the next update.</span></div>`;
+    } else if (!notable) {
+      const rangeLabel = windowComplete ? `in the last ${windowDays} days` : `since ${esc(fmtLocalDateTime(previousUtc))}`;
+      body = `<div class="playoff-movement-empty"><span class="badge outline">No notable changes</span><span>No projected bracket or significant odds shifts ${rangeLabel}.</span></div>`;
+    } else {
+      const blocks = [];
+      const fieldIn = movement.field_in || [];
+      const fieldOut = movement.field_out || [];
+      if (fieldIn.length || fieldOut.length) {
+        const chips = [
+          ...fieldIn.map((item) => `<span class="move-chip up clickable" data-team-code="${esc(item.team)}">IN ${esc(item.team)}${isNum(item.current_playoff_odds) ? ` <small>${fmtPct(item.current_playoff_odds, 0)}</small>` : ""}</span>`),
+          ...fieldOut.map((item) => `<span class="move-chip down clickable" data-team-code="${esc(item.team)}">OUT ${esc(item.team)}${isNum(item.current_playoff_odds) ? ` <small>${fmtPct(item.current_playoff_odds, 0)}</small>` : ""}</span>`),
+        ].join("");
+        blocks.push(`<div class="pm-block"><div class="pm-label">Projected field</div><div class="pm-chips">${chips}</div></div>`);
+      }
+      const playoffMovers = movement.playoff_movers || [];
+      if (playoffMovers.length) {
+        const chips = playoffMovers.map((item) => `
+          <span class="move-chip ${item.delta >= 0 ? "up" : "down"} clickable" data-team-code="${esc(item.team)}" title="${esc(item.team_name || item.team)}: ${fmtPct(item.previous, 1)} → ${fmtPct(item.current, 1)}">
+            ${esc(item.team)} <strong>${fmtDeltaPct(item.delta, 1)}</strong>
+          </span>`).join("");
+        blocks.push(`<div class="pm-block"><div class="pm-label">Playoff odds</div><div class="pm-chips">${chips}</div></div>`);
+      }
+      const advancementMovers = movement.advancement_movers || [];
+      if (advancementMovers.length) {
+        const fieldLabel = { finals_odds: "finals", title_odds: "title" };
+        const chips = advancementMovers.map((item) => `
+          <span class="move-chip ${item.delta >= 0 ? "up" : "down"} clickable" data-team-code="${esc(item.team)}" title="${esc(item.team_name || item.team)} ${esc(fieldLabel[item.field] || item.field)}: ${fmtPct(item.previous, 1)} → ${fmtPct(item.current, 1)}">
+            ${esc(item.team)} <span class="pm-metric">${esc(fieldLabel[item.field] || item.field)}</span> <strong>${fmtDeltaPct(item.delta, 1)}</strong>
+          </span>`).join("");
+        blocks.push(`<div class="pm-block"><div class="pm-label">Finals / title odds</div><div class="pm-chips">${chips}</div></div>`);
+      }
+      const seriesChanges = movement.series_changes || [];
+      if (seriesChanges.length) {
+        const rows = seriesChanges.slice(0, 5).map((change) => {
+          const round = `${change.round_label || `Round ${change.round}`}${change.conference && change.conference !== "Final" ? ` · ${change.conference}` : ""}`;
+          if (change.type === "matchup") {
+            const prevMatch = (change.previous_matchup || []).join(" vs ");
+            const curMatch = (change.current_matchup || []).join(" vs ");
+            return `<div class="pm-series"><span class="pm-series-meta">${esc(round)}</span><span><s>${esc(prevMatch)}</s> → <strong>${esc(curMatch)}</strong></span></div>`;
+          }
+          const matchup = (change.current_matchup || []).join(" vs ");
+          const probability = isNum(change.winner_prob) ? ` <small>${fmtPct(change.winner_prob, 0)}</small>` : "";
+          return `<div class="pm-series"><span class="pm-series-meta">${esc(round)}</span><span>${esc(matchup)} pick: ${esc(change.previous_winner || "—")} → <strong>${esc(change.current_winner || "—")}</strong>${probability}</span></div>`;
+        }).join("");
+        const more = seriesChanges.length > 5 ? `<div class="pm-more">+${seriesChanges.length - 5} more bracket changes</div>` : "";
+        blocks.push(`<div class="pm-block pm-block-wide"><div class="pm-label">Bracket series</div><div class="pm-series-list">${rows}${more}</div></div>`);
+      }
+      body = `<div class="pm-body"><div class="pm-grid">${blocks.join("")}</div></div>`;
+    }
+    return `
+      <div class="card playoff-movement-card">
+        <div class="card-head bordered">
+          <div>
+            <div class="card-title">Playoff picture changes</div>
+            <div class="card-sub">${sub}</div>
+          </div>
+          <span class="pm-stamp">${hasPrev && notable ? `<span class="badge green">Changed</span>` : ""} Updated ${esc(fmtLocalDateTime(currentUtc))}</span>
+        </div>
+        ${body}
+      </div>`;
+  }
+
   function renderPlayoffOverview(container, data) {
     const rows = data.title_odds || [];
     const bracketRows = data.bracket || [];
@@ -3609,6 +3690,7 @@
         <div class="overview-stat"><span>Historical series</span><strong>${fmtInt(summary.historical_series)}</strong><small>${esc(seasonRange)} playoffs</small></div>
         <div class="overview-stat"><span>Historical performers</span><strong>${fmtInt(summary.historical_player_career_rows)}</strong><small>career playoff profiles</small></div>
       </div>
+      ${renderPlayoffMovementCard(data.movement || summary.movement || {})}
       <div class="card" style="margin-top:16px">
         <div class="card-head bordered">
           <div>

@@ -15,7 +15,7 @@ import json
 import logging
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -1230,6 +1230,353 @@ def project_bracket(
     return pd.DataFrame(rows)
 
 
+MOVEMENT_HISTORY_SCHEMA_VERSION = 1
+MOVEMENT_HISTORY_LIMIT = 1000
+MOVEMENT_WINDOW_DAYS = 7
+MOVEMENT_THRESHOLDS = {
+    "playoff_odds": 0.01,
+    "finals_odds": 0.005,
+    "title_odds": 0.005,
+}
+
+
+def _finite_float(value) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(result):
+        return None
+    return round(result, 6)
+
+
+def build_playoff_snapshot(
+    title_odds: pd.DataFrame,
+    bracket: pd.DataFrame,
+    *,
+    snapshot_utc: str,
+    season: int,
+    as_of_date=None,
+    team_names: dict[str, str] | None = None,
+) -> dict:
+    """Serialize a compact snapshot of title odds and the projected bracket."""
+    names = team_names or {}
+    odds: dict[str, dict] = {}
+    if title_odds is not None and not title_odds.empty:
+        for row in title_odds.to_dict("records"):
+            team = str(row.get("team") or "").strip().upper()
+            if not team:
+                continue
+            odds[team] = {
+                "team_name": names.get(team),
+                "playoff_odds": _finite_float(row.get("playoff_odds")) or 0.0,
+                "conference_odds": _finite_float(row.get("conference_odds")) or 0.0,
+                "finals_odds": _finite_float(row.get("finals_odds")) or 0.0,
+                "title_odds": _finite_float(row.get("title_odds")) or 0.0,
+                "points": _finite_float(row.get("points")),
+                "power_rank": _finite_float(row.get("power_rank")),
+            }
+    bracket_rows: list[dict] = []
+    if bracket is not None and not bracket.empty:
+        for row in bracket.to_dict("records"):
+            bracket_rows.append(
+                {
+                    "season": int(row.get("season") or season),
+                    "round": int(row.get("round") or 0),
+                    "round_label": str(row.get("round_label") or ""),
+                    "conference": str(row.get("conference") or ""),
+                    "slot": int(row.get("slot") or 0),
+                    "team_a": str(row.get("team_a") or ""),
+                    "team_b": str(row.get("team_b") or ""),
+                    "team_a_name": row.get("team_a_name"),
+                    "team_b_name": row.get("team_b_name"),
+                    "team_a_seed": row.get("team_a_seed"),
+                    "team_b_seed": row.get("team_b_seed"),
+                    "team_a_prob": _finite_float(row.get("team_a_prob")) or 0.0,
+                    "team_b_prob": _finite_float(row.get("team_b_prob")) or 0.0,
+                    "winner": row.get("winner"),
+                    "winner_prob": _finite_float(row.get("winner_prob")) or 0.0,
+                }
+            )
+    final_rows = [row for row in bracket_rows if int(row["round"]) == 4]
+    return {
+        "schema_version": MOVEMENT_HISTORY_SCHEMA_VERSION,
+        "snapshot_utc": snapshot_utc,
+        "season": int(season),
+        "as_of_date": str(as_of_date) if as_of_date not in (None, "") else None,
+        "odds": odds,
+        "bracket": bracket_rows,
+        "projected_champion": final_rows[0].get("winner") if final_rows else None,
+    }
+
+
+def load_playoff_history(path: Path) -> list[dict]:
+    path = Path(path)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if isinstance(data, dict):
+        snapshots = data.get("snapshots")
+        return [s for s in snapshots if isinstance(s, dict)] if isinstance(snapshots, list) else []
+    if isinstance(data, list):
+        return [s for s in data if isinstance(s, dict)]
+    return []
+
+
+def save_playoff_history(path: Path, snapshots: list[dict]) -> None:
+    path = Path(path)
+    payload = {
+        "schema_version": MOVEMENT_HISTORY_SCHEMA_VERSION,
+        "snapshots": snapshots[-MOVEMENT_HISTORY_LIMIT:],
+    }
+    _atomic_write(path, (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
+
+
+def select_movement_baseline(
+    history: list[dict],
+    current_utc: str,
+    *,
+    window_days: int = MOVEMENT_WINDOW_DAYS,
+) -> tuple[dict | None, dict]:
+    """Pick the snapshot closest to one week ago (or oldest available)."""
+    parsed: list[tuple[datetime, dict]] = []
+    for snapshot in history:
+        try:
+            dt = datetime.fromisoformat(str(snapshot.get("snapshot_utc")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        parsed.append((dt, snapshot))
+    if not parsed:
+        return None, {
+            "window_days": int(window_days),
+            "window_complete": False,
+            "baseline_age_days": None,
+        }
+    try:
+        current_dt = datetime.fromisoformat(str(current_utc).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        current_dt = max(dt for dt, _ in parsed)
+    if current_dt.tzinfo is None:
+        current_dt = current_dt.replace(tzinfo=timezone.utc)
+    target = current_dt - timedelta(days=int(window_days))
+    candidates = [(dt, snap) for dt, snap in parsed if dt < current_dt] or parsed
+    baseline_dt, baseline = min(
+        candidates,
+        key=lambda item: abs((item[0] - target).total_seconds()),
+    )
+    age_days = max(0.0, (current_dt - baseline_dt).total_seconds() / 86400.0)
+    return baseline, {
+        "window_days": int(window_days),
+        "window_complete": baseline_dt <= target,
+        "baseline_age_days": round(age_days, 2),
+    }
+
+
+def _movement_team_name(
+    team: str,
+    current: dict,
+    team_names: dict[str, str] | None = None,
+) -> str | None:
+    if team_names and team in team_names:
+        return team_names[team]
+    row = (current.get("odds") or {}).get(team) or {}
+    return row.get("team_name")
+
+
+def _odds_movers(
+    previous: dict,
+    current: dict,
+    fields: tuple[str, ...],
+    *,
+    threshold: float,
+    limit: int,
+    team_names: dict[str, str] | None = None,
+    one_per_team: bool = False,
+) -> list[dict]:
+    prev_odds = previous.get("odds") or {}
+    cur_odds = current.get("odds") or {}
+    items: list[dict] = []
+    for team, cur in cur_odds.items():
+        prev = prev_odds.get(team)
+        if not prev:
+            continue
+        best = None
+        for field in fields:
+            before = _finite_float(prev.get(field)) or 0.0
+            after = _finite_float(cur.get(field)) or 0.0
+            delta = round(after - before, 6)
+            if abs(delta) < threshold:
+                continue
+            item = {
+                "team": team,
+                "team_name": _movement_team_name(team, current, team_names),
+                "field": field,
+                "previous": before,
+                "current": after,
+                "delta": delta,
+            }
+            if not one_per_team:
+                items.append(item)
+            elif best is None or abs(item["delta"]) > abs(best["delta"]):
+                best = item
+        if one_per_team and best is not None:
+            items.append(best)
+    items.sort(key=lambda item: abs(item["delta"]), reverse=True)
+    return items[:limit]
+
+
+def _field_teams(snapshot: dict) -> set[str]:
+    rows = snapshot.get("bracket") or []
+    round_one = [row for row in rows if int(row.get("round") or 0) == 1]
+    source = round_one or rows
+    teams = set()
+    for row in source:
+        for key in ("team_a", "team_b"):
+            team = row.get(key)
+            if team:
+                teams.add(str(team).upper())
+    return teams
+
+
+def compute_playoff_movement(
+    previous: dict | None,
+    current: dict,
+    *,
+    team_names: dict[str, str] | None = None,
+) -> dict:
+    """Compare the latest playoff snapshot with the previous one."""
+    base = {
+        "has_previous": bool(previous),
+        "previous_snapshot_utc": previous.get("snapshot_utc") if previous else None,
+        "current_snapshot_utc": current.get("snapshot_utc"),
+        "previous_as_of_date": previous.get("as_of_date") if previous else None,
+        "current_as_of_date": current.get("as_of_date"),
+        "notable": False,
+        "field_in": [],
+        "field_out": [],
+        "playoff_movers": [],
+        "advancement_movers": [],
+        "series_changes": [],
+        "projected_champion": {
+            "previous": previous.get("projected_champion") if previous else None,
+            "current": current.get("projected_champion"),
+        },
+        "thresholds": dict(MOVEMENT_THRESHOLDS),
+    }
+    if not previous:
+        return base
+
+    prev_odds = previous.get("odds") or {}
+    cur_odds = current.get("odds") or {}
+    prev_teams = _field_teams(previous)
+    cur_teams = _field_teams(current)
+    for team in sorted(cur_teams - prev_teams):
+        row = cur_odds.get(team) or {}
+        base["field_in"].append(
+            {
+                "team": team,
+                "team_name": _movement_team_name(team, current, team_names),
+                "current_playoff_odds": _finite_float(row.get("playoff_odds")),
+                "previous_playoff_odds": _finite_float(
+                    (prev_odds.get(team) or {}).get("playoff_odds")
+                ),
+            }
+        )
+    for team in sorted(prev_teams - cur_teams):
+        row = prev_odds.get(team) or {}
+        base["field_out"].append(
+            {
+                "team": team,
+                "team_name": _movement_team_name(team, current, team_names),
+                "previous_playoff_odds": _finite_float(row.get("playoff_odds")),
+                "current_playoff_odds": _finite_float(
+                    (cur_odds.get(team) or {}).get("playoff_odds")
+                ),
+            }
+        )
+
+    base["playoff_movers"] = _odds_movers(
+        previous,
+        current,
+        ("playoff_odds",),
+        threshold=MOVEMENT_THRESHOLDS["playoff_odds"],
+        limit=5,
+        team_names=team_names,
+    )
+    base["advancement_movers"] = _odds_movers(
+        previous,
+        current,
+        ("finals_odds", "title_odds"),
+        threshold=min(
+            MOVEMENT_THRESHOLDS["finals_odds"], MOVEMENT_THRESHOLDS["title_odds"]
+        ),
+        limit=4,
+        team_names=team_names,
+        one_per_team=True,
+    )
+
+    prev_bracket = {
+        (int(row.get("round") or 0), str(row.get("conference") or ""), int(row.get("slot") or 0)): row
+        for row in (previous.get("bracket") or [])
+    }
+    cur_bracket = {
+        (int(row.get("round") or 0), str(row.get("conference") or ""), int(row.get("slot") or 0)): row
+        for row in (current.get("bracket") or [])
+    }
+    changes: list[dict] = []
+    for key in sorted(cur_bracket):
+        cur = cur_bracket[key]
+        prev = prev_bracket.get(key)
+        if not prev:
+            continue
+        prev_pair = sorted(
+            [str(prev.get("team_a") or "").upper(), str(prev.get("team_b") or "").upper()]
+        )
+        cur_pair = sorted(
+            [str(cur.get("team_a") or "").upper(), str(cur.get("team_b") or "").upper()]
+        )
+        prev_winner = prev.get("winner")
+        cur_winner = cur.get("winner")
+        change_type = None
+        if prev_pair != cur_pair:
+            change_type = "matchup"
+        elif prev_winner != cur_winner:
+            change_type = "winner"
+        if not change_type:
+            continue
+        changes.append(
+            {
+                "type": change_type,
+                "round": int(cur.get("round") or 0),
+                "round_label": cur.get("round_label") or prev.get("round_label"),
+                "conference": cur.get("conference") or prev.get("conference"),
+                "slot": int(cur.get("slot") or 0),
+                "previous_matchup": [prev.get("team_a"), prev.get("team_b")],
+                "current_matchup": [cur.get("team_a"), cur.get("team_b")],
+                "previous_winner": prev_winner,
+                "current_winner": cur_winner,
+                "winner_prob": cur.get("winner_prob"),
+                "previous_winner_prob": prev.get("winner_prob"),
+            }
+        )
+    # Show the earliest round changes first; they explain downstream movement.
+    changes.sort(key=lambda item: (int(item.get("round") or 0), str(item.get("conference") or ""), int(item.get("slot") or 0)))
+    base["series_changes"] = changes
+    base["notable"] = bool(
+        base["field_in"]
+        or base["field_out"]
+        or base["playoff_movers"]
+        or base["advancement_movers"]
+        or base["series_changes"]
+    )
+    return base
+
+
 def run_playoff_pipeline(
     db_path: Path,
     data_dir: Path,
@@ -1275,8 +1622,97 @@ def run_playoff_pipeline(
         db_path, current_features, model, title_odds, current_season
     )
 
+    history_path = raw_dir / "movement_history.json"
     con = sqlite3.connect(db_path)
     try:
+        existing_tables = {
+            row[0]
+            for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        old_summary = {}
+        old_summary_row = con.execute(
+            "SELECT value FROM metadata WHERE key = 'playoff_analysis_summary'"
+        ).fetchone()
+        if old_summary_row and old_summary_row[0]:
+            try:
+                old_summary = json.loads(old_summary_row[0])
+            except ValueError:
+                old_summary = {}
+        old_title = (
+            pd.read_sql_query("SELECT * FROM playoff_title_odds", con)
+            if "playoff_title_odds" in existing_tables
+            else pd.DataFrame()
+        )
+        old_bracket = (
+            pd.read_sql_query("SELECT * FROM playoff_projected_bracket", con)
+            if "playoff_projected_bracket" in existing_tables
+            else pd.DataFrame()
+        )
+        team_meta = pd.read_sql_query(
+            "SELECT team, team_name, as_of_date FROM team_playoff_odds WHERE season = ?",
+            con,
+            params=(int(current_season),),
+        )
+        team_names = {
+            str(row.team).strip().upper(): row.team_name
+            for row in team_meta.itertuples(index=False)
+            if getattr(row, "team", None) and getattr(row, "team_name", None)
+        }
+        as_of_dates = [
+            str(value)
+            for value in team_meta.get("as_of_date", pd.Series(dtype=object)).dropna().tolist()
+            if str(value).strip()
+        ]
+        as_of_date = as_of_dates[0] if as_of_dates else None
+
+        history = load_playoff_history(history_path)
+        built_at = _utc_now()
+        previous_snapshot, window_meta = select_movement_baseline(
+            history, built_at, window_days=MOVEMENT_WINDOW_DAYS
+        )
+        if (
+            previous_snapshot is None
+            and not old_title.empty
+            and not old_bracket.empty
+        ):
+            old_built = old_summary.get("built_at_utc")
+            if not old_built:
+                built_row = con.execute(
+                    "SELECT value FROM metadata WHERE key = 'playoff_built_at_utc'"
+                ).fetchone()
+                old_built = built_row[0] if built_row else None
+            previous_snapshot = build_playoff_snapshot(
+                old_title,
+                old_bracket,
+                snapshot_utc=old_built or built_at,
+                season=current_season,
+                as_of_date=old_summary.get("as_of_date"),
+                team_names=team_names,
+            )
+            window_meta = {
+                "window_days": int(MOVEMENT_WINDOW_DAYS),
+                "window_complete": False,
+                "baseline_age_days": None,
+            }
+        current_snapshot = build_playoff_snapshot(
+            title_odds,
+            bracket,
+            snapshot_utc=built_at,
+            season=current_season,
+            as_of_date=as_of_date,
+            team_names=team_names,
+        )
+        movement = compute_playoff_movement(
+            previous_snapshot,
+            current_snapshot,
+            team_names=team_names,
+        )
+        movement.update(window_meta)
+        history.append(current_snapshot)
+        save_playoff_history(history_path, history)
+
         for table, frame in (
             ("playoff_series", series),
             ("playoff_team_seasons", team_seasons),
@@ -1298,8 +1734,10 @@ def run_playoff_pipeline(
         summary = {
             "season": int(current_season),
             "season_label": f"{int(current_season)}-{str(int(current_season) + 1)[-2:]}",
-            "built_at_utc": _utc_now(),
+            "built_at_utc": built_at,
+            "as_of_date": as_of_date,
             "sims": int(sims),
+            "movement": movement,
             "historical_seasons": [int(s) for s in sorted(series["season"].unique())],
             "historical_series": int(len(series)),
             "historical_player_rows": int(len(players)),
@@ -1356,13 +1794,74 @@ def run_playoff_pipeline(
         "- **Series model:** out-of-time validated logistic regression of historical series winners using regular-season team strength and prior playoff performer features. The selected specification is reported below.",
         "- **Title odds:** simulated remaining season with the same team-strength model as Team analysis, then a seeded best-of-7 bracket using the series model.",
         "",
-        "## Series model validation",
-        "",
-        f"Selected: **{model['selected_model']}** with features `{', '.join(model['features'])}`.",
-        "",
-        "| Candidate | Holdout n | AUC | Brier | Log loss |",
-        "| --- | ---: | ---: | ---: | ---: |",
     ]
+    report.extend(
+        [
+            "",
+            "## Playoff picture changes",
+            "",
+            (
+                f"Movement window: last {movement.get('window_days', MOVEMENT_WINDOW_DAYS)} days "
+                f"(complete={movement.get('window_complete', False)}); baseline snapshot: "
+                f"{movement.get('previous_snapshot_utc') or 'none (baseline)'}."
+            ),
+            "",
+        ]
+    )
+    if not movement.get("has_previous"):
+        report.append("- Baseline snapshot saved; future runs will report bracket and odds movement.")
+    elif not movement.get("notable"):
+        report.append("- No notable bracket or odds changes since the previous update.")
+    else:
+        if movement.get("field_in"):
+            report.append(
+                "- **Projected field in:** "
+                + ", ".join(item["team"] for item in movement["field_in"])
+            )
+        if movement.get("field_out"):
+            report.append(
+                "- **Projected field out:** "
+                + ", ".join(item["team"] for item in movement["field_out"])
+            )
+        if movement.get("series_changes"):
+            bits = []
+            for change in movement["series_changes"][:6]:
+                previous_pair = "/".join(str(x) for x in change.get("previous_matchup", []))
+                current_pair = "/".join(str(x) for x in change.get("current_matchup", []))
+                if change.get("type") == "matchup":
+                    bits.append(f"{previous_pair} → {current_pair}")
+                else:
+                    bits.append(
+                        f"{current_pair}: winner {change.get('previous_winner')} → {change.get('current_winner')}"
+                    )
+            report.append("- **Bracket changes:** " + "; ".join(bits))
+        if movement.get("playoff_movers"):
+            report.append(
+                "- **Playoff odds moves:** "
+                + "; ".join(
+                    f"{item['team']} {item['delta'] * 100:+.1f} pp"
+                    for item in movement["playoff_movers"]
+                )
+            )
+        if movement.get("advancement_movers"):
+            report.append(
+                "- **Finals/title odds moves:** "
+                + "; ".join(
+                    f"{item['team']} {item['field'].replace('_odds', '')} {item['delta'] * 100:+.1f} pp"
+                    for item in movement["advancement_movers"]
+                )
+            )
+    report.extend(
+        [
+            "",
+            "## Series model validation",
+            "",
+            f"Selected: **{model['selected_model']}** with features `{', '.join(model['features'])}`.",
+            "",
+            "| Candidate | Holdout n | AUC | Brier | Log loss |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ]
+    )
     for name, val in model["validation"].items():
         report.append(
             f"| {name} | {val['holdout_n']} | {val['holdout_auc'] if val['holdout_auc'] is not None else '—'} | "

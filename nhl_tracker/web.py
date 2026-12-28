@@ -1300,6 +1300,7 @@ def create_app(
                 "top_skaters": top_skaters,
                 "top_goalies": top_goalies,
                 "recent_champions": summary.get("recent_champions", []),
+                "movement": summary.get("movement") or {},
                 "model": summary.get("series_model", {}),
                 "source": meta.get("source", {}),
             }

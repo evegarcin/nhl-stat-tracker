@@ -1,6 +1,6 @@
 # Playoff Predictor — Historical Performers and Title Odds
 
-Generated 2026-12-27T23:44:46+00:00 from NHL.com playoff brackets and club playoff stats.
+Generated 2026-12-28T00:00:18+00:00 from NHL.com playoff brackets and club playoff stats.
 
 ## Method
 
@@ -8,6 +8,13 @@ Generated 2026-12-27T23:44:46+00:00 from NHL.com playoff brackets and club playo
 - **Playoff performers:** each player's playoff production is compared with their regular-season production in the same season (skater points/GP; goalie save%). Career clutch scores are shrunk for playoff games played.
 - **Series model:** out-of-time validated logistic regression of historical series winners using regular-season team strength and prior playoff performer features. The selected specification is reported below.
 - **Title odds:** simulated remaining season with the same team-strength model as Team analysis, then a seeded best-of-7 bracket using the series model.
+
+
+## Playoff picture changes
+
+Movement window: last 7 days (complete=False); baseline snapshot: 2026-12-27T23:56:44+00:00.
+
+- No notable bracket or odds changes since the previous update.
 
 ## Series model validation
 

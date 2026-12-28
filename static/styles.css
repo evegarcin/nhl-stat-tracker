@@ -505,6 +505,39 @@ table.data.compact thead th { padding: 8px 11px; }
 .driver-fill { height: 100%; border-radius: 999px; background: var(--ice-500); }
 .driver-val { text-align: right; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* ---------- Playoff picture changes ---------- */
+.playoff-movement-card { margin-top: 16px; }
+.pm-stamp { flex: 0 0 auto; font-size: 11px; color: var(--ink-400); display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.pm-body { padding: 14px 22px 16px; }
+.pm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.pm-block { background: var(--paper-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.pm-block-wide { grid-column: 1 / -1; }
+.pm-label { font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-400); margin-bottom: 7px; }
+.pm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.move-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; background: #fff; border: 1px solid var(--line);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.move-chip.up { color: var(--green-600); background: var(--green-50); border-color: #99f6e4; }
+.move-chip.down { color: var(--red-600); background: var(--red-50); border-color: #fecaca; }
+.move-chip.clickable { cursor: pointer; }
+.move-chip.clickable:hover { filter: brightness(0.97); }
+.move-chip strong { font-weight: 750; }
+.move-chip small { font-weight: 500; opacity: 0.8; }
+.pm-metric { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.65; }
+.pm-series-list { display: flex; flex-direction: column; gap: 5px; }
+.pm-series { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; font-size: 12px; color: var(--ink-700); }
+.pm-series-meta { flex: 0 0 auto; min-width: 96px; font-size: 10px; font-weight: 650; color: var(--ink-400); text-transform: uppercase; letter-spacing: 0.04em; }
+.pm-series s { color: var(--ink-400); }
+.pm-series small { color: var(--ink-500); font-variant-numeric: tabular-nums; }
+.pm-more { font-size: 11px; color: var(--ink-400); margin-top: 3px; }
+.playoff-movement-empty { padding: 13px 22px 15px; font-size: 12.5px; color: var(--ink-500); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .pm-stamp { white-space: normal; align-items: flex-end; flex-direction: column; gap: 4px; }
+  .pm-series { flex-direction: column; gap: 1px; }
+}
+
 /* ---------- Playoff bracket ---------- */
 .bracket-pad { padding-top: 14px; }
 .bracket { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
