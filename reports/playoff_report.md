@@ -1,6 +1,6 @@
 # Playoff Predictor — Historical Performers and Title Odds
 
-Generated 2026-12-28T00:00:18+00:00 from NHL.com playoff brackets and club playoff stats.
+Generated 2026-12-28T00:17:00+00:00 from NHL.com playoff brackets and club playoff stats.
 
 ## Method
 
@@ -12,9 +12,13 @@ Generated 2026-12-28T00:00:18+00:00 from NHL.com playoff brackets and club playo
 
 ## Playoff picture changes
 
-Movement window: last 7 days (complete=False); baseline snapshot: 2026-12-27T23:56:44+00:00.
+Movement window: last 7 days (complete=False); baseline snapshot: 2026-12-22T21:15:00+00:00.
 
-- No notable bracket or odds changes since the previous update.
+- **Projected field in:** DAL
+- **Projected field out:** UTA
+- **Bracket changes:** OTT/MTL → OTT/TBL; FLA/TBL → FLA/MTL; EDM/STL → EDM/DAL; MIN/UTA → MIN/STL; OTT/TBL → TBL/FLA; EDM/VGK → DAL/VGK
+- **Playoff odds moves:** BUF +25.2 pp; SEA -24.5 pp; UTA -20.5 pp; NYI -15.4 pp; SJS +14.6 pp
+- **Finals/title odds moves:** FLA finals +2.5 pp; TBL finals -2.5 pp; UTA finals -1.5 pp; DAL finals +1.5 pp
 
 ## Series model validation
 

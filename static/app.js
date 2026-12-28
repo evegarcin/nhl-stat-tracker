@@ -3585,7 +3585,11 @@
     const currentUtc = movement.current_snapshot_utc;
     const windowDays = isNum(movement.window_days) ? Number(movement.window_days) : 7;
     const windowComplete = Boolean(movement.window_complete);
-    const windowLabel = windowComplete ? `Last ${windowDays} days` : "Available history";
+    const ageDays = isNum(movement.baseline_age_days) ? Number(movement.baseline_age_days) : null;
+    let windowLabel;
+    if (windowComplete) windowLabel = `Last ${windowDays} days`;
+    else if (ageDays !== null && ageDays >= 1) windowLabel = `Past ${Math.round(ageDays)} day${Math.round(ageDays) === 1 ? "" : "s"}`;
+    else windowLabel = "Available history";
     const prettyAsOf = (value) => String(value || "").replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
     const asOfNote = hasPrev && movement.previous_as_of_date && movement.current_as_of_date && movement.previous_as_of_date !== movement.current_as_of_date
       ? ` · games through ${esc(prettyAsOf(movement.previous_as_of_date))} → ${esc(prettyAsOf(movement.current_as_of_date))}`
@@ -3597,7 +3601,9 @@
     if (!hasPrev) {
       body = `<div class="playoff-movement-empty"><span class="badge outline">Baseline saved</span><span>Bracket and odds changes will appear here after the next update.</span></div>`;
     } else if (!notable) {
-      const rangeLabel = windowComplete ? `in the last ${windowDays} days` : `since ${esc(fmtLocalDateTime(previousUtc))}`;
+      let rangeLabel = `since ${esc(fmtLocalDateTime(previousUtc))}`;
+      if (windowComplete) rangeLabel = `in the last ${windowDays} days`;
+      else if (ageDays !== null && ageDays >= 1) rangeLabel = `over the past ${Math.round(ageDays)} days`;
       body = `<div class="playoff-movement-empty"><span class="badge outline">No notable changes</span><span>No projected bracket or significant odds shifts ${rangeLabel}.</span></div>`;
     } else {
       const blocks = [];
